@@ -143,11 +143,23 @@ Skill marketplace 对外链接故意指向默认分支，这样 Agent 会拿到�
 `kubernetes-ontology-viewer`。
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
 ```
+
+Release 构建会写入版本信息。CLI 在正常使用时会用短超时尽力检查 GitHub
+Release；如果发现新版本，会在 stderr 提示。也可以显式检查或更新：
+
+```bash
+./kubernetes-ontology --version
+./kubernetes-ontology --check-update
+./kubernetes-ontology --update
+```
+
+离线脚本可以使用 `--no-update-check` 或
+`KUBERNETES_ONTOLOGY_SKIP_UPDATE_CHECK=1` 禁用这次联网检查。
 
 Release 归档里带有 `local/kubernetes-ontology.yaml.example`。可以复制一份：
 
@@ -193,7 +205,7 @@ streamMode: informer
 `KO_IMAGE` 改成内部地址，或者使用上面的二进制方式。
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
 
 helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \

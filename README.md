@@ -241,11 +241,23 @@ the published GHCR image. The release archive includes the server
 viewer `kubernetes-ontology-viewer`.
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
 ```
+
+The CLI checks GitHub Releases with a short timeout during normal use when the
+current binary has release version metadata. To check or update explicitly:
+
+```bash
+./kubernetes-ontology --version
+./kubernetes-ontology --check-update
+./kubernetes-ontology --update
+```
+
+Use `--no-update-check` or `KUBERNETES_ONTOLOGY_SKIP_UPDATE_CHECK=1` when a
+script must avoid any outbound release check.
 
 Create `kubernetes-ontology.yaml` with a kubeconfig path and collection scope:
 
@@ -285,7 +297,7 @@ clusters, mirror `ghcr.io/colvin-y/kubernetes-ontology` to an internal registry
 and set `KO_IMAGE` to that mirror, or use the release binary path above.
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
 
 helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
@@ -598,7 +610,7 @@ Tagged releases publish:
   `kubernetes-ontology-viewer`, Quickstart docs, release notes, and a local
   config example
 - a packaged Helm chart archive, for example
-  `kubernetes-ontology-0.1.6.tgz`
+  `kubernetes-ontology-0.1.7.tgz`
 - a multi-architecture image at
   `ghcr.io/colvin-y/kubernetes-ontology:<tag>`
 - SemVer aliases without the leading `v`, plus `latest`

@@ -2,6 +2,11 @@ BINARY := bin/kubernetes-ontology
 DAEMON_BINARY := bin/kubernetes-ontologyd
 VIEWER_BINARY := bin/kubernetes-ontology-viewer
 OWL_FILE ?= docs/ontology/kubernetes-ontology.owl
+VERSION ?= $(shell git describe --tags --dirty --always 2>/dev/null || echo dev)
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+BUILDINFO_PACKAGE := github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo
+BUILDINFO_LDFLAGS := -X $(BUILDINFO_PACKAGE).Version=$(VERSION) -X $(BUILDINFO_PACKAGE).Commit=$(COMMIT) -X $(BUILDINFO_PACKAGE).Date=$(DATE)
 
 DEFAULT_CONFIG := local/kubernetes-ontology.yaml
 CONFIG ?= $(if $(wildcard $(DEFAULT_CONFIG)),$(DEFAULT_CONFIG),)
@@ -50,18 +55,18 @@ DAEMON_CONFIG_ARGS = $(if $(CONFIG),--config "$(CONFIG)" $(DAEMON_CONFIG_OVERRID
 
 build:
 	mkdir -p bin
-	go build -o $(BINARY) ./cmd/kubernetes-ontology
+	go build -ldflags "$(BUILDINFO_LDFLAGS)" -o $(BINARY) ./cmd/kubernetes-ontology
 
 build-daemon:
 	mkdir -p bin
-	go build -o $(DAEMON_BINARY) ./cmd/kubernetes-ontologyd
+	go build -ldflags "$(BUILDINFO_LDFLAGS)" -o $(DAEMON_BINARY) ./cmd/kubernetes-ontologyd
 
 build-viewer:
 	mkdir -p bin
-	go build -o $(VIEWER_BINARY) ./cmd/kubernetes-ontology-viewer
+	go build -ldflags "$(BUILDINFO_LDFLAGS)" -o $(VIEWER_BINARY) ./cmd/kubernetes-ontology-viewer
 
 docker-build:
-	docker build -t kubernetes-ontology:dev .
+	docker build --build-arg VERSION="$(VERSION)" --build-arg COMMIT="$(COMMIT)" --build-arg DATE="$(DATE)" -t kubernetes-ontology:dev .
 
 owl:
 	go run ./cmd/kubernetes-ontology-owl --output "$(OWL_FILE)"

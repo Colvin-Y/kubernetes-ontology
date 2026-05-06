@@ -11,12 +11,15 @@ COPY . .
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build \
       -trimpath \
-      -ldflags="-s -w" \
+      -ldflags="-s -w -X github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo.Version=${VERSION} -X github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo.Commit=${COMMIT} -X github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo.Date=${DATE}" \
       -o /out/ \
       ./cmd/kubernetes-ontology \
       ./cmd/kubernetes-ontologyd \
