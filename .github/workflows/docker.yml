@@ -47,6 +47,7 @@ jobs:
             exit 1
           fi
           echo "IMAGE_VERSION=${RELEASE_VERSION#v}" >> "${GITHUB_ENV}"
+          echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
 
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -54,6 +55,10 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ env.RELEASE_VERSION }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ env.BUILD_DATE }}
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.RELEASE_VERSION }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_VERSION }}

@@ -3,7 +3,7 @@ name: kubernetes-ontology-access
 description: Use this skill whenever a user wants to onboard, deploy, install, or operate kubernetes-ontology; set up its Helm chart, release CLI, daemon, or topology viewer; run Kubernetes topology queries; diagnose Pod or Workload failures with AI-agent workflows; or connect human visual troubleshooting to the CLI and HTTP API. This skill should trigger for requests about Kubernetes ontology onboarding, Helm deployment, topology query, diagnostic subgraph, ImagePullBackOff or storage/RBAC/Event graph troubleshooting, viewer usage, and agent integration.
 metadata:
   author: Colvin-Y
-  version: "0.1.6"
+  version: "0.1.7"
   license: Apache-2.0
   category: devops
   tags:
@@ -146,7 +146,7 @@ pull the published image. A GitHub Release archive contains:
 Download or transfer the archive for the selected version and platform:
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -156,6 +156,25 @@ Use `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, or
 `windows_amd64.zip` for other hosts. If the private environment cannot access
 GitHub, tell the user to download the archive elsewhere and transfer it through
 their approved internal channel.
+
+Release CLI binaries check GitHub Releases with a short best-effort timeout
+during normal use when version metadata is present. When a release CLI is
+already installed, prefer checking before longer troubleshooting sessions:
+
+```bash
+./kubernetes-ontology --version
+./kubernetes-ontology --check-update
+```
+
+If a newer release is available and the environment permits downloading from
+GitHub, the user can update the CLI in place:
+
+```bash
+./kubernetes-ontology --update
+```
+
+Use `--no-update-check` or `KUBERNETES_ONTOLOGY_SKIP_UPDATE_CHECK=1` for
+offline or tightly controlled scripts.
 
 Create or adapt `kubernetes-ontology.yaml`:
 
@@ -221,7 +240,7 @@ project release they selected or the version already present in the repository
 docs. Do not invent a future version.
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
 
 helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
@@ -310,6 +329,10 @@ If the user is installing from a fork or custom release, inspect the archive
 contents first and adjust the install path to the actual extracted directory.
 If the user cannot use `sudo`, keep the binary in a local directory and invoke
 it by path.
+
+After installation, run `kubernetes-ontology --check-update` when network
+access to GitHub Releases is allowed. Normal CLI calls also do this with a
+short best-effort timeout and print a stderr notice when a newer release exists.
 
 ### 5. Confirm The Daemon Is Ready
 

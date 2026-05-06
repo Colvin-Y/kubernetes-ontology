@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/Colvin-Y/kubernetes-ontology/internal/appconfig"
+	"github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo"
 	collectk8s "github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/resolve/infer"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/runtime"
@@ -26,6 +27,7 @@ import (
 )
 
 func main() {
+	var showVersion bool
 	var configPath string
 	var kubeconfig string
 	var cluster string
@@ -39,6 +41,7 @@ func main() {
 	var streamMode string
 	var disablePolling bool
 
+	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
 	flag.StringVar(&configPath, "config", "", "Path to YAML config file")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to kubeconfig file. If empty, in-cluster config is used.")
 	flag.StringVar(&cluster, "cluster", "default-cluster", "Logical cluster name for canonical IDs")
@@ -53,6 +56,11 @@ func main() {
 	flag.StringVar(&streamMode, "stream-mode", string(collectk8s.StreamModeInformer), "Continuous update stream mode: informer or polling")
 	flag.BoolVar(&disablePolling, "disable-polling", false, "Start the API after bootstrap without running a continuous stream")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Fprintln(os.Stdout, buildinfo.Summary("kubernetes-ontologyd"))
+		return
+	}
 
 	setFlags := explicitFlags()
 	cfg, err := appconfig.Load(configPath)

@@ -62,7 +62,7 @@ the CLI at that local server.
 Set the version and choose the release archive for your machine:
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -72,6 +72,19 @@ Use `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, or
 `windows_amd64.zip` for other machines. If the environment cannot access
 GitHub, download the archive from a connected network and transfer it through
 your approved internal channel.
+
+Release builds include version metadata. The CLI automatically performs a
+short, best-effort GitHub Release check during normal use, and you can run the
+same flow explicitly:
+
+```bash
+./kubernetes-ontology --version
+./kubernetes-ontology --check-update
+./kubernetes-ontology --update
+```
+
+Set `KUBERNETES_ONTOLOGY_SKIP_UPDATE_CHECK=1` or pass `--no-update-check` for
+offline scripts that should not attempt outbound network calls.
 
 Create a local config file. The release archive includes
 `local/kubernetes-ontology.yaml.example`:
@@ -145,7 +158,7 @@ path above.
 Set the version and image namespace you want to use:
 
 ```bash
-export KO_VERSION=v0.1.6
+export KO_VERSION=v0.1.7
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
 ```
 

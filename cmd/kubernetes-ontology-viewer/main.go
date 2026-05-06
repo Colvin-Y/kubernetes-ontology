@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo"
 	"github.com/Colvin-Y/kubernetes-ontology/tools/visualize"
 )
 
@@ -34,18 +35,25 @@ func (e upstreamError) Error() string {
 }
 
 func main() {
+	var showVersion bool
 	var host string
 	var port int
 	var addr string
 	var server string
 	var timeout time.Duration
 
+	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
 	flag.StringVar(&host, "host", "127.0.0.1", "HTTP host for the viewer")
 	flag.IntVar(&port, "port", 8765, "HTTP port for the viewer")
 	flag.StringVar(&addr, "addr", "", "HTTP listen address. Overrides --host and --port when set.")
 	flag.StringVar(&server, "server", envDefault("ONTOLOGY_SERVER", defaultOntologyServer), "Default kubernetes-ontologyd server URL")
 	flag.DurationVar(&timeout, "upstream-timeout", envDuration("VIEWER_UPSTREAM_TIMEOUT_SECONDS", 30*time.Second), "Timeout for kubernetes-ontologyd requests")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Fprintln(os.Stdout, buildinfo.Summary("kubernetes-ontology-viewer"))
+		return
+	}
 
 	if addr == "" {
 		addr = net.JoinHostPort(host, strconv.Itoa(port))

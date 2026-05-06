@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.7 - 2026-05-06
+
+### Added
+
+- Added CLI version metadata, best-effort release update checks, and an
+  embedded `kubernetes-ontology --update` self-update path for release binaries.
+
+### Changed
+
+- Updated release, installation, and access skill examples for `v0.1.7`.
+
 ## v0.1.6 - 2026-04-30
 
 ### Added

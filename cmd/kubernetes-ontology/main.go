@@ -20,15 +20,21 @@ import (
 
 	"github.com/Colvin-Y/kubernetes-ontology/internal/api"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/appconfig"
+	"github.com/Colvin-Y/kubernetes-ontology/internal/buildinfo"
 	collectk8s "github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/model"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/ontology"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/query"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/resolve/infer"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/runtime"
+	"github.com/Colvin-Y/kubernetes-ontology/internal/updatecheck"
 )
 
 func main() {
+	var showVersion bool
+	var checkUpdate bool
+	var applyUpdate bool
+	var noUpdateCheck bool
 	var configPath string
 	var kubeconfig string
 	var cluster string
@@ -72,6 +78,10 @@ func main() {
 	var direction string
 	var limit int
 
+	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
+	flag.BoolVar(&checkUpdate, "check-update", false, "Check GitHub Releases for a newer version and exit")
+	flag.BoolVar(&applyUpdate, "update", false, "Download and install the latest release for this platform")
+	flag.BoolVar(&noUpdateCheck, "no-update-check", false, "Skip the automatic latest release check for this run")
 	flag.StringVar(&configPath, "config", "", "Path to YAML config file")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to kubeconfig file")
 	flag.StringVar(&cluster, "cluster", "default-cluster", "Logical cluster name for canonical IDs")
@@ -120,6 +130,32 @@ func main() {
 	flag.StringVar(&direction, "direction", "", "Neighbor direction: in, out, or both")
 	flag.IntVar(&limit, "limit", 0, "Maximum entities or relations returned by server-side ontology queries")
 	flag.Parse()
+
+	updateOptions := updatecheck.Options{
+		CurrentVersion: buildinfo.VersionString(),
+		BinaryName:     "kubernetes-ontology",
+	}
+	if showVersion {
+		fmt.Fprintln(os.Stdout, buildinfo.Summary("kubernetes-ontology"))
+		return
+	}
+	if checkUpdate {
+		if err := printUpdateCheck(updateOptions); err != nil {
+			fmt.Fprintf(os.Stderr, "check update: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if applyUpdate {
+		if err := runSelfUpdate(updateOptions); err != nil {
+			fmt.Fprintf(os.Stderr, "update: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if !noUpdateCheck {
+		updatecheck.MaybeNotify(context.Background(), os.Stderr, updateOptions)
+	}
 
 	setFlags := explicitFlags()
 	cfg, err := appconfig.Load(configPath)
@@ -364,6 +400,50 @@ func explicitFlags() map[string]bool {
 		out[f.Name] = true
 	})
 	return out
+}
+
+func printUpdateCheck(options updatecheck.Options) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	result, err := updatecheck.CheckLatest(ctx, options)
+	if err != nil {
+		return err
+	}
+	if result.Comparable {
+		if result.UpdateAvailable {
+			fmt.Fprintf(os.Stdout, "Update available: kubernetes-ontology %s -> %s\n", result.CurrentVersion, result.LatestVersion)
+			fmt.Fprintf(os.Stdout, "Run `kubernetes-ontology --update` or open %s\n", result.ReleasePage())
+			return nil
+		}
+		fmt.Fprintf(os.Stdout, "kubernetes-ontology is up to date (%s)\n", result.CurrentVersion)
+		return nil
+	}
+	fmt.Fprintf(os.Stdout, "Latest release: %s\n", result.LatestVersion)
+	fmt.Fprintf(os.Stdout, "Current build: %s (cannot compare non-release builds automatically)\n", result.CurrentVersion)
+	fmt.Fprintf(os.Stdout, "Run `kubernetes-ontology --update` to install the latest release for this platform.\n")
+	return nil
+}
+
+func runSelfUpdate(options updatecheck.Options) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	result, err := updatecheck.SelfUpdate(ctx, "", options)
+	if err != nil {
+		return err
+	}
+	if result.Comparable && !result.UpdateAvailable {
+		fmt.Fprintf(os.Stdout, "kubernetes-ontology is already up to date (%s)\n", result.CurrentVersion)
+		return nil
+	}
+	if result.Staged {
+		fmt.Fprintf(os.Stdout, "Downloaded kubernetes-ontology %s to %s\n", result.LatestVersion, result.UpdatedPath)
+		fmt.Fprintf(os.Stdout, "Replace the current executable with that file after this process exits.\n")
+		return nil
+	}
+	fmt.Fprintf(os.Stdout, "Updated kubernetes-ontology to %s at %s\n", result.LatestVersion, result.UpdatedPath)
+	return nil
 }
 
 func applyConfigDefaults(cfg appconfig.Config, setFlags map[string]bool, kubeconfig, cluster, namespace, contextNamespaces, streamMode *string, bootstrapTimeout, observeDuration, pollInterval *time.Duration, maxDepth, storageMaxDepth *int) error {
