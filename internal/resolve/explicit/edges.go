@@ -37,3 +37,9 @@ func PodUsesServiceAccount(podID, saID model.CanonicalID) model.Edge {
 func EventReportsOn(eventID, targetID model.CanonicalID) model.Edge {
 	return model.NewEdge(eventID, targetID, model.EdgeKindReportedByEvent)
 }
+
+func EventReportsOnWithResolver(eventID, targetID model.CanonicalID, resolver string, confidence float64) model.Edge {
+	edge := model.NewEdgeWithResolver(eventID, targetID, model.EdgeKindReportedByEvent, resolver)
+	edge.Provenance.Confidence = &confidence
+	return edge
+}

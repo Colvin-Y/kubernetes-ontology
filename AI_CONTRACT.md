@@ -40,6 +40,15 @@ The response always includes:
 - `PV`
 - `StorageClass`
 - `CSIDriver`
+- `Service`
+- `Ingress`
+- `EndpointSlice`
+- `NetworkPolicy`
+- `ServiceAccount`
+- `RoleBinding`
+- `ClusterRoleBinding`
+- `Node`
+- `VolumeAttachment`
 - `HelmRelease`
 - `HelmChart`
 
@@ -101,7 +110,8 @@ best-effort reasoning.
 `recipe` and `lanes` are additive Incident Context Pack v1 metadata. `recipe`
 is a product label for how the graph should be interpreted; it does not change
 the underlying graph identity contract. v1 recipes are: `pod-incident`,
-`workload-incident`, `helm-ownership`, and `helm-upgrade-runtime-failure`.
+`workload-incident`, `storage-csi`, `service-routing`, `identity`,
+`node-context`, `helm-ownership`, and `helm-upgrade-runtime-failure`.
 
 `warnings`, `partial`, `degradedSources`, `budgets`, `rankedEvidence`, and
 `conflicts` are additive diagnostic metadata. Agents should read them before
@@ -232,6 +242,14 @@ The following edge kinds are intended as stable phase-1 diagnostic semantics:
 - `affected_by_webhook`
 - `managed_by_csi_controller`
 - `served_by_csi_node_agent`
+- `attaches_pv`
+
+### Routing, policy, and scaling
+- `routes_to_service`
+- `targets_pod`
+- `applies_to_pod`
+- `scales_workload`
+- `protects_pod`
 
 ### Helm / package provenance
 - `managed_by_helm_release`

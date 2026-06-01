@@ -3,7 +3,7 @@ name: kubernetes-ontology-access
 description: Use this skill whenever a user wants to onboard, deploy, install, or operate kubernetes-ontology; set up its Helm chart, release CLI, daemon, or topology viewer; run Kubernetes topology queries; diagnose Pod or Workload failures with AI-agent workflows; or connect human visual troubleshooting to the CLI and HTTP API. This skill should trigger for requests about Kubernetes ontology onboarding, Helm deployment, topology query, diagnostic subgraph, ImagePullBackOff or storage/RBAC/Event graph troubleshooting, viewer usage, and agent integration.
 metadata:
   author: Colvin-Y
-  version: "0.1.7"
+  version: "0.1.8"
   license: Apache-2.0
   category: devops
   tags:
@@ -73,9 +73,9 @@ Explain this once when onboarding a new user:
 - Release binary mode installs nothing in the cluster. It starts
   `kubernetes-ontologyd` on the host that has kubeconfig access, and optionally
   starts `kubernetes-ontology-viewer` on that host.
-- The default RBAC includes `get`, `list`, and `watch`; Secret reads are enabled
-  so `uses_secret` edges can be collected. Use `--set rbac.readSecrets=false`
-  when Secret collection is not acceptable.
+- The default RBAC includes `get`, `list`, and `watch`; Secret reads are disabled
+  by default. Use `--set rbac.readSecrets=true` only when Secret nodes and
+  `uses_secret` edges are needed.
 - Keep the HTTP API and viewer behind `kubectl port-forward` or a controlled
   private network. Do not expose them directly to the public internet.
 - For short-lived diagnosis, tell the user exactly how to stop port-forwards,
@@ -146,7 +146,7 @@ pull the published image. A GitHub Release archive contains:
 Download or transfer the archive for the selected version and platform:
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -240,10 +240,11 @@ project release they selected or the version already present in the repository
 docs. Do not invent a future version.
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
 
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
   --set image.repository="${KO_IMAGE}" \
@@ -257,13 +258,13 @@ For private clusters, mirror the image to an internal registry and set
 binary path instead.
 
 For all namespaces, remove the `--set contextNamespaces=...` line and use the
-chart default empty list. For no Secret collection:
+chart default empty list. To opt into Secret collection:
 
 ```bash
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --reuse-values \
-  --set rbac.readSecrets=false
+  --set rbac.readSecrets=true
 ```
 
 Wait for rollout:
@@ -387,6 +388,32 @@ kubernetes-ontology \
   --diagnose-workload \
   --namespace default \
   --name my-deployment
+```
+
+### Recipe Hints
+
+Use `--recipe` when the user question is more specific than the entry kind:
+
+- `pod-incident` for bad Pods and runtime symptoms.
+- `workload-incident` for rollout or controller failures.
+- `storage-csi` for PVC/PV/StorageClass/CSI and VolumeAttachment questions.
+- `service-routing` for Ingress, Service selector, EndpointSlice, and
+  NetworkPolicy questions.
+- `identity` for ServiceAccount, RoleBinding, and ClusterRoleBinding evidence.
+- `node-context` for node placement and node condition context.
+- `helm-ownership` for release/chart provenance.
+- `helm-upgrade-runtime-failure` when Helm failed and only current Kubernetes
+  state is available.
+
+Example:
+
+```bash
+kubernetes-ontology \
+  --server "http://127.0.0.1:18080" \
+  --entry-kind Service \
+  --namespace default \
+  --name my-service \
+  --recipe service-routing
 ```
 
 ### Agent Reasoning Rules
@@ -567,7 +594,9 @@ The Helm chart enables the viewer by default. If the user installed with
 enable it with:
 
 ```bash
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+export KO_VERSION=v0.1.8
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --reuse-values \
   --set viewer.enabled=true

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "diagnostic.kubernetes-ontology.io/v1alpha1",
+  "recipe": "pod-incident",
+  "lanes": [
+    {"id": "observed-runtime", "title": "Observed Runtime"},
+    {"id": "unavailable-input", "title": "Unavailable Input"}
+  ],
+  "entry": {"kind": "Pod", "canonicalId": "demo-cluster/core/Pod/default/worker-0/pod-config/_", "namespace": "default", "name": "worker-0"},
+  "nodes": [
+    {"canonicalId": "demo-cluster/core/Pod/default/worker-0/pod-config/_", "kind": "Pod", "sourceKind": "Pod", "namespace": "default", "name": "worker-0", "attributes": {"phase": "Pending"}},
+    {"canonicalId": "demo-cluster/core/Event/default/worker.3/event-config/_", "kind": "Event", "sourceKind": "Event", "namespace": "default", "name": "worker.3", "attributes": {"type": "Warning", "reason": "FailedMount", "message": "configmap \"worker-config\" not found", "count": 3, "lastTimestamp": "2026-05-01T12:30:00Z"}},
+    {"canonicalId": "demo-cluster/core/Event/default/worker.4/event-secret/_", "kind": "Event", "sourceKind": "Event", "namespace": "default", "name": "worker.4", "attributes": {"type": "Warning", "reason": "FailedMount", "message": "secret \"worker-token\" not found", "count": 3, "lastTimestamp": "2026-05-01T12:30:30Z"}}
+  ],
+  "edges": [
+    {"from": "demo-cluster/core/Event/default/worker.3/event-config/_", "to": "demo-cluster/core/Pod/default/worker-0/pod-config/_", "kind": "reported_by_event", "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "event-involved-object-name/v1", "confidence": 0.7}},
+    {"from": "demo-cluster/core/Event/default/worker.4/event-secret/_", "to": "demo-cluster/core/Pod/default/worker-0/pod-config/_", "kind": "reported_by_event", "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "event-involved-object-name/v1", "confidence": 0.7}}
+  ],
+  "collectedAt": "2026-05-01T12:31:00Z",
+  "degradedSources": [
+    {"source": "secret_object", "status": "not_collected", "reason": "missing_or_rbac_disabled", "message": "Secret node is absent from the graph", "retryable": false, "nextAction": "check whether the Secret exists or whether rbac.readSecrets=true is enabled"}
+  ],
+  "partial": false,
+  "budgets": {"maxDepth": 2, "storageMaxDepth": 5, "maxNodes": 200, "maxEdges": 400, "nodeCount": 3, "edgeCount": 2, "truncated": false},
+  "rankedEvidence": [
+    {"rank": 1, "source": "event", "nodeId": "demo-cluster/core/Event/default/worker.3/event-config/_", "kind": "Event", "severity": "warning", "reason": "FailedMount", "message": "configmap \"worker-config\" not found", "confidence": "observed", "score": 90, "timestamp": "2026-05-01T12:30:00Z"},
+    {"rank": 2, "source": "event", "nodeId": "demo-cluster/core/Event/default/worker.4/event-secret/_", "kind": "Event", "severity": "warning", "reason": "FailedMount", "message": "secret \"worker-token\" not found", "confidence": "observed", "score": 90, "timestamp": "2026-05-01T12:30:30Z"}
+  ],
+  "freshness": {"ready": true, "phase": "ready", "cluster": "demo-cluster", "nodeCount": 3, "edgeCount": 2, "lastRefreshAt": "2026-05-01T12:31:00Z"}
+}

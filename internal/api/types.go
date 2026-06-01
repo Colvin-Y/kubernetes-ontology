@@ -29,6 +29,12 @@ const (
 	NodeKindImage               NodeKind = "Image"
 	NodeKindOCIArtifactMetadata NodeKind = "OCIArtifactMetadata"
 	NodeKindWebhookConfig       NodeKind = "WebhookConfig"
+	NodeKindIngress             NodeKind = "Ingress"
+	NodeKindEndpointSlice       NodeKind = "EndpointSlice"
+	NodeKindNetworkPolicy       NodeKind = "NetworkPolicy"
+	NodeKindHPA                 NodeKind = "HPA"
+	NodeKindPodDisruptionBudget NodeKind = "PodDisruptionBudget"
+	NodeKindVolumeAttachment    NodeKind = "VolumeAttachment"
 )
 
 type EdgeKind string
@@ -62,6 +68,12 @@ const (
 	EdgeKindManagedByCSIController     EdgeKind = "managed_by_csi_controller"
 	EdgeKindManagedByHelmRelease       EdgeKind = "managed_by_helm_release"
 	EdgeKindInstallsChart              EdgeKind = "installs_chart"
+	EdgeKindRoutesToService            EdgeKind = "routes_to_service"
+	EdgeKindTargetsPod                 EdgeKind = "targets_pod"
+	EdgeKindAppliesToPod               EdgeKind = "applies_to_pod"
+	EdgeKindScalesWorkload             EdgeKind = "scales_workload"
+	EdgeKindProtectsPod                EdgeKind = "protects_pod"
+	EdgeKindAttachesPV                 EdgeKind = "attaches_pv"
 	EdgeKindRelatedTo                  EdgeKind = "related_to"
 )
 

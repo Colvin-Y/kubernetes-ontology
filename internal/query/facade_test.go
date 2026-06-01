@@ -99,6 +99,34 @@ func TestDiagnosticRecipeForEntry(t *testing.T) {
 	if recipe != DiagnosticRecipeHelmOwnership {
 		t.Fatalf("expected helm ownership alias, got %q", recipe)
 	}
+	recipe, err = DiagnosticRecipeForEntry(api.NodeKindPVC, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe != DiagnosticRecipeStorageCSI {
+		t.Fatalf("expected storage recipe, got %q", recipe)
+	}
+	recipe, err = DiagnosticRecipeForEntry(api.NodeKindService, "ServiceRouting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe != DiagnosticRecipeServiceRouting {
+		t.Fatalf("expected service routing alias, got %q", recipe)
+	}
+	recipe, err = DiagnosticRecipeForEntry(api.NodeKindServiceAccount, "identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe != DiagnosticRecipeIdentity {
+		t.Fatalf("expected identity recipe, got %q", recipe)
+	}
+	recipe, err = DiagnosticRecipeForEntry(api.NodeKindNode, "node-context")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe != DiagnosticRecipeNodeContext {
+		t.Fatalf("expected node context recipe, got %q", recipe)
+	}
 	if err := ValidateDiagnosticOptions(DiagnosticOptions{Recipe: "unknown-recipe"}); err == nil {
 		t.Fatal("expected invalid recipe to fail")
 	}

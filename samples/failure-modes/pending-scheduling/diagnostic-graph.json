@@ -1,0 +1,52 @@
+{
+  "schemaVersion": "diagnostic.kubernetes-ontology.io/v1alpha1",
+  "recipe": "node-context",
+  "lanes": [
+    {"id": "node-placement", "title": "Node Placement"},
+    {"id": "runtime-symptoms", "title": "Runtime Symptoms"}
+  ],
+  "entry": {"kind": "Pod", "canonicalId": "demo-cluster/core/Pod/default/batch-0/pod-pending/_", "namespace": "default", "name": "batch-0"},
+  "nodes": [
+    {
+      "canonicalId": "demo-cluster/core/Pod/default/batch-0/pod-pending/_",
+      "kind": "Pod",
+      "sourceKind": "Pod",
+      "namespace": "default",
+      "name": "batch-0",
+      "attributes": {"phase": "Pending", "conditions": {"PodScheduled": "False"}}
+    },
+    {
+      "canonicalId": "demo-cluster/core/Event/default/batch.9/event-schedule/_",
+      "kind": "Event",
+      "sourceKind": "Event",
+      "namespace": "default",
+      "name": "batch.9",
+      "attributes": {
+        "type": "Warning",
+        "reason": "FailedScheduling",
+        "message": "0/3 nodes are available: 3 Insufficient cpu.",
+        "count": 4,
+        "source": "default-scheduler",
+        "lastTimestamp": "2026-05-01T11:01:00Z"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "demo-cluster/core/Event/default/batch.9/event-schedule/_",
+      "to": "demo-cluster/core/Pod/default/batch-0/pod-pending/_",
+      "kind": "reported_by_event",
+      "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "event-involved-object-name/v1", "confidence": 0.7}
+    }
+  ],
+  "collectedAt": "2026-05-01T11:01:10Z",
+  "warnings": [
+    {"code": "node_not_assigned", "severity": "info", "message": "pod.spec.nodeName is empty, so no scheduled_on edge is expected yet", "source": "pod", "nextAction": "inspect FailedScheduling event details and scheduler constraints"}
+  ],
+  "partial": false,
+  "budgets": {"maxDepth": 2, "storageMaxDepth": 5, "maxNodes": 200, "maxEdges": 400, "nodeCount": 2, "edgeCount": 1, "truncated": false},
+  "rankedEvidence": [
+    {"rank": 1, "source": "event", "nodeId": "demo-cluster/core/Event/default/batch.9/event-schedule/_", "kind": "Event", "severity": "warning", "reason": "FailedScheduling", "message": "0/3 nodes are available: 3 Insufficient cpu.", "confidence": "observed", "score": 90, "timestamp": "2026-05-01T11:01:00Z"}
+  ],
+  "freshness": {"ready": true, "phase": "ready", "cluster": "demo-cluster", "nodeCount": 2, "edgeCount": 1, "lastRefreshAt": "2026-05-01T11:01:10Z"}
+}

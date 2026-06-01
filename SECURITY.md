@@ -41,8 +41,9 @@ Expected behavior:
 - The daemon and viewer should be exposed only on localhost or controlled
   internal networks unless an operator adds external protection.
 - The HTTP API has no built-in authentication or TLS yet.
-- Secret reads are used only to model Secret nodes and `uses_secret` edges.
-  Disable them with `rbac.readSecrets=false` when that evidence is not needed.
+- Secret reads are disabled by default in the Helm chart. If enabled with
+  `rbac.readSecrets=true`, they are used only to model Secret nodes and
+  `uses_secret` edges.
 
 Out of scope for the current MVP:
 

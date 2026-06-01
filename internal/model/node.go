@@ -25,6 +25,12 @@ const (
 	NodeKindImage               NodeKind = "Image"
 	NodeKindOCIArtifactMetadata NodeKind = "OCIArtifactMetadata"
 	NodeKindWebhookConfig       NodeKind = "WebhookConfig"
+	NodeKindIngress             NodeKind = "Ingress"
+	NodeKindEndpointSlice       NodeKind = "EndpointSlice"
+	NodeKindNetworkPolicy       NodeKind = "NetworkPolicy"
+	NodeKindHPA                 NodeKind = "HPA"
+	NodeKindPodDisruptionBudget NodeKind = "PodDisruptionBudget"
+	NodeKindVolumeAttachment    NodeKind = "VolumeAttachment"
 )
 
 type Node struct {

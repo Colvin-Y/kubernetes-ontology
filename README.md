@@ -56,6 +56,14 @@ This project turns those object reads into a graph:
 - `PV`
 - `StorageClass`
 - `CSIDriver`
+- `Service`
+- `Ingress`
+- `EndpointSlice`
+- `NetworkPolicy`
+- `ServiceAccount`
+- `RoleBinding`
+- `ClusterRoleBinding`
+- `Node`
 - `HelmRelease`
 - `HelmChart`
 
@@ -89,6 +97,10 @@ The graph can recover and correlate:
 - display-only controller ownership rules for controller pods that Kubernetes
   does not expose through owner references
 - service selector matches
+- Ingress backend Service references
+- EndpointSlice Pod target references
+- NetworkPolicy, HPA, and PodDisruptionBudget selector/target evidence
+- VolumeAttachment to PersistentVolume evidence
 - pod to node placement
 - pod to Secret, ConfigMap, ServiceAccount, image, PVC, PV, StorageClass, and
   CSI driver paths
@@ -224,9 +236,9 @@ There are three deployment modes:
 - Helm mode installs this project's own Deployment, Service, ServiceAccount,
   ConfigMap, and read-only RBAC so the daemon and viewer can run in-cluster.
   That install-time footprint is expected. The granted RBAC is limited to
-  `get`, `list`, and `watch` for collected resources. Secret reads are enabled
-  by default so Secret nodes and `uses_secret` edges can be collected; set
-  `rbac.readSecrets=false` to disable them.
+  `get`, `list`, and `watch` for collected resources. Secret reads are disabled
+  by default; set `rbac.readSecrets=true` only when Secret nodes and
+  `uses_secret` edges are needed.
 
 The HTTP API is intended for local or controlled environments, not public
 multi-tenant exposure.
@@ -241,7 +253,7 @@ the published GHCR image. The release archive includes the server
 viewer `kubernetes-ontology-viewer`.
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -297,10 +309,11 @@ clusters, mirror `ghcr.io/colvin-y/kubernetes-ontology` to an internal registry
 and set `KO_IMAGE` to that mirror, or use the release binary path above.
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
 
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
   --set image.repository="${KO_IMAGE}" \
@@ -327,6 +340,15 @@ kubernetes-ontology --server "http://127.0.0.1:18080" --status
 The Helm chart creates the project Deployment, Service, ServiceAccount,
 ConfigMap, and read-only RBAC required to run in-cluster. It also deploys the
 topology viewer by default:
+
+To include Secret nodes and `uses_secret` edges, opt in explicitly:
+
+```bash
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
+  --namespace kubernetes-ontology \
+  --reuse-values \
+  --set rbac.readSecrets=true
+```
 
 ```bash
 kubectl -n kubernetes-ontology port-forward svc/kubernetes-ontology-viewer 8765:8765
@@ -468,6 +490,10 @@ Diagnostic responses include additive `schemaVersion`, `recipe`, `lanes`,
 `partial`, `warnings`, `budgets`, `rankedEvidence`, `degradedSources`, and
 `conflicts` fields. Agents should use
 those fields to distinguish bounded evidence from complete cluster truth.
+Current recipe hints are `pod-incident`, `workload-incident`, `storage-csi`,
+`service-routing`, `identity`, `node-context`, `helm-ownership`, and
+`helm-upgrade-runtime-failure`. Offline failure-mode fixtures live under
+`samples/failure-modes/`.
 
 Expand one graph node:
 
@@ -610,7 +636,7 @@ Tagged releases publish:
   `kubernetes-ontology-viewer`, Quickstart docs, release notes, and a local
   config example
 - a packaged Helm chart archive, for example
-  `kubernetes-ontology-0.1.7.tgz`
+  `kubernetes-ontology-0.1.8.tgz`
 - a multi-architecture image at
   `ghcr.io/colvin-y/kubernetes-ontology:<tag>`
 - SemVer aliases without the leading `v`, plus `latest`

@@ -77,11 +77,11 @@ queries against the in-cluster daemon.
 Use semantic version tags:
 
 ```bash
-git tag v0.1.7
-git push origin v0.1.7
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
-Replace `v0.1.7` with the release tag you are publishing.
+Replace `v0.1.8` with the release tag you are publishing.
 
 Pushing the tag starts both workflows:
 
@@ -93,8 +93,8 @@ Pushing the tag starts both workflows:
 - `.github/workflows/docker.yml` builds and pushes a multi-architecture image:
 
   ```text
-  ghcr.io/colvin-y/kubernetes-ontology:v0.1.7
-  ghcr.io/colvin-y/kubernetes-ontology:0.1.7
+  ghcr.io/colvin-y/kubernetes-ontology:v0.1.8
+  ghcr.io/colvin-y/kubernetes-ontology:0.1.8
   ghcr.io/colvin-y/kubernetes-ontology:latest
   ```
 
@@ -113,35 +113,35 @@ gh run list --workflow Docker --limit 5
 Check the release assets:
 
 ```bash
-gh release view v0.1.7
+gh release view v0.1.8
 ```
 
 Inspect one binary archive and the Helm chart archive when release packaging
 changes:
 
 ```bash
-gh release download v0.1.7 --pattern 'kubernetes-ontology_v0.1.7_linux_amd64.tar.gz' --clobber
-tar -tzf kubernetes-ontology_v0.1.7_linux_amd64.tar.gz | grep -E 'kubernetes-ontologyd$|kubernetes-ontology$|QUICKSTART.md|local/kubernetes-ontology.yaml.example'
-tar -xzf kubernetes-ontology_v0.1.7_linux_amd64.tar.gz
-./kubernetes-ontology_v0.1.7_linux_amd64/kubernetes-ontology --version
-gh release download v0.1.7 --pattern 'kubernetes-ontology-0.1.7.tgz' --clobber
-helm show chart kubernetes-ontology-0.1.7.tgz
+gh release download v0.1.8 --pattern 'kubernetes-ontology_v0.1.8_linux_amd64.tar.gz' --clobber
+tar -tzf kubernetes-ontology_v0.1.8_linux_amd64.tar.gz | grep -E 'kubernetes-ontologyd$|kubernetes-ontology$|QUICKSTART.md|UPGRADING.md|local/kubernetes-ontology.yaml.example'
+tar -xzf kubernetes-ontology_v0.1.8_linux_amd64.tar.gz
+./kubernetes-ontology_v0.1.8_linux_amd64/kubernetes-ontology --version
+gh release download v0.1.8 --pattern 'kubernetes-ontology-0.1.8.tgz' --clobber
+helm show chart kubernetes-ontology-0.1.8.tgz
 ```
 
 Pull the image:
 
 ```bash
-docker pull ghcr.io/colvin-y/kubernetes-ontology:v0.1.7
+docker pull ghcr.io/colvin-y/kubernetes-ontology:v0.1.8
 ```
 
 Deploy through Helm:
 
 ```bash
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
   --set image.repository=ghcr.io/colvin-y/kubernetes-ontology \
-  --set image.tag=v0.1.7 \
+  --set image.tag=v0.1.8 \
   --set cluster=your-logical-cluster \
   --set contextNamespaces='{default,kube-system}'
 ```

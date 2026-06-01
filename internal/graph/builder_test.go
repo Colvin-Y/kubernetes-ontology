@@ -39,6 +39,126 @@ func TestBuilderBuild(t *testing.T) {
 	}
 }
 
+func TestBuilderBuildsRoutingPolicyAutoscalingAndAttachmentTopology(t *testing.T) {
+	builder := NewBuilder("cluster-a")
+	snapshot := k8s.Snapshot{
+		Workloads: []resources.Workload{{
+			Metadata:       resources.Metadata{UID: "w1", Name: "frontend", Namespace: "default"},
+			ControllerKind: "Deployment",
+		}},
+		Pods: []resources.Pod{{
+			Metadata: resources.Metadata{UID: "p1", Name: "frontend-abc123", Namespace: "default", Labels: map[string]string{"app": "frontend"}},
+		}},
+		Services: []resources.Service{{
+			Metadata: resources.Metadata{UID: "s1", Name: "frontend-svc", Namespace: "default"},
+			Selector: map[string]string{"app": "frontend"},
+		}},
+		Ingresses: []resources.Ingress{{
+			Metadata:    resources.Metadata{UID: "i1", Name: "frontend", Namespace: "default"},
+			ServiceRefs: []string{"frontend-svc"},
+		}},
+		EndpointSlices: []resources.EndpointSlice{{
+			Metadata:      resources.Metadata{UID: "e1", Name: "frontend-svc-abc", Namespace: "default"},
+			ServiceName:   "frontend-svc",
+			PodTargetRefs: []string{"frontend-abc123"},
+		}},
+		NetworkPolicies: []resources.NetworkPolicy{{
+			Metadata: resources.Metadata{UID: "np1", Name: "frontend-net", Namespace: "default"},
+			Selector: map[string]string{"app": "frontend"},
+			Types:    []string{"Ingress"},
+		}},
+		HPAs: []resources.HPA{{
+			Metadata:       resources.Metadata{UID: "hpa1", Name: "frontend-hpa", Namespace: "default"},
+			ScaleTargetRef: "Deployment/frontend",
+		}},
+		PodDisruptionBudgets: []resources.PodDisruptionBudget{{
+			Metadata: resources.Metadata{UID: "pdb1", Name: "frontend-pdb", Namespace: "default"},
+			Selector: map[string]string{"app": "frontend"},
+		}},
+		PVs: []resources.PV{{
+			Metadata: resources.Metadata{UID: "pv1", Name: "pv-data"},
+		}},
+		VolumeAttachments: []resources.VolumeAttachment{{
+			Metadata:   resources.Metadata{UID: "va1", Name: "csi-pv-data"},
+			VolumeName: "pv-data",
+			NodeName:   "node-a",
+		}},
+	}
+
+	nodes, edges := builder.Build(snapshot)
+	for _, check := range []struct {
+		kind model.NodeKind
+		ns   string
+		name string
+	}{
+		{model.NodeKindIngress, "default", "frontend"},
+		{model.NodeKindEndpointSlice, "default", "frontend-svc-abc"},
+		{model.NodeKindNetworkPolicy, "default", "frontend-net"},
+		{model.NodeKindHPA, "default", "frontend-hpa"},
+		{model.NodeKindPodDisruptionBudget, "default", "frontend-pdb"},
+		{model.NodeKindVolumeAttachment, "", "csi-pv-data"},
+	} {
+		if !hasNode(nodes, check.kind, check.ns, check.name) {
+			t.Fatalf("expected %s node %s/%s", check.kind, check.ns, check.name)
+		}
+	}
+	for _, kind := range []model.EdgeKind{
+		model.EdgeKindRoutesToService,
+		model.EdgeKindTargetsPod,
+		model.EdgeKindAppliesToPod,
+		model.EdgeKindScalesWorkload,
+		model.EdgeKindProtectsPod,
+		model.EdgeKindAttachesPV,
+	} {
+		if countEdges(edges, kind) != 1 {
+			t.Fatalf("expected one %s edge, got %d", kind, countEdges(edges, kind))
+		}
+	}
+}
+
+func TestBuilderAddsRuntimeEvidenceFieldsAndEventNameFallback(t *testing.T) {
+	builder := NewBuilder("cluster-a")
+	snapshot := k8s.Snapshot{
+		Pods: []resources.Pod{{
+			Metadata: resources.Metadata{UID: "p1", Name: "api-0", Namespace: "default"},
+			Phase:    "Running",
+			ContainerStates: []resources.ContainerState{{
+				Name:          "api",
+				RestartCount:  3,
+				State:         "waiting",
+				WaitingReason: "CrashLoopBackOff",
+			}},
+		}},
+		Events: []resources.Event{{
+			Metadata:     resources.Metadata{UID: "e1", Name: "api.1", Namespace: "default"},
+			InvolvedKind: "Pod",
+			InvolvedName: "api-0",
+			Reason:       "BackOff",
+			Message:      "back-off restarting failed container",
+			Type:         "Warning",
+			Count:        3,
+		}},
+	}
+
+	nodes, edges := builder.Build(snapshot)
+	podID := model.NewCanonicalID(model.ResourceRef{Cluster: "cluster-a", Group: "core", Kind: "Pod", Namespace: "default", Name: "api-0", UID: "p1"})
+	eventID := model.NewCanonicalID(model.ResourceRef{Cluster: "cluster-a", Group: "core", Kind: "Event", Namespace: "default", Name: "api.1", UID: "e1"})
+	if !hasEdge(edges, eventID, podID, model.EdgeKindReportedByEvent) {
+		t.Fatal("expected event to fall back to involved kind/name")
+	}
+	for _, node := range nodes {
+		if node.ID != podID {
+			continue
+		}
+		states, ok := node.Attributes["containerStates"].([]map[string]any)
+		if !ok || len(states) != 1 || states[0]["waitingReason"] != "CrashLoopBackOff" {
+			t.Fatalf("expected container waiting state attributes, got %#v", node.Attributes["containerStates"])
+		}
+		return
+	}
+	t.Fatal("expected pod node")
+}
+
 func TestBuilderBuildsConfiguredWorkloadOwnerChain(t *testing.T) {
 	builder := NewBuilder("cluster-a")
 	snapshot := k8s.Snapshot{
@@ -252,6 +372,15 @@ func hasWorkloadNode(nodes []model.Node, sourceKind, name string) bool {
 func hasNode(nodes []model.Node, kind model.NodeKind, namespace, name string) bool {
 	for _, node := range nodes {
 		if node.Kind == kind && node.Namespace == namespace && node.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEdge(edges []model.Edge, from, to model.CanonicalID, kind model.EdgeKind) bool {
+	for _, edge := range edges {
+		if edge.From == from && edge.To == to && edge.Kind == kind {
 			return true
 		}
 	}

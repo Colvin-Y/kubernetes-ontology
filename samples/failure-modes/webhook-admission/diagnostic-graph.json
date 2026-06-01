@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "diagnostic.kubernetes-ontology.io/v1alpha1",
+  "recipe": "workload-incident",
+  "lanes": [
+    {"id": "observed-runtime", "title": "Observed Runtime"},
+    {"id": "admission", "title": "Admission"}
+  ],
+  "entry": {"kind": "Workload", "canonicalId": "demo-cluster/apps/Workload/default/Deployment:payments/deploy-payments/_", "namespace": "default", "name": "payments"},
+  "nodes": [
+    {"canonicalId": "demo-cluster/apps/Workload/default/Deployment:payments/deploy-payments/_", "kind": "Workload", "sourceKind": "Deployment", "namespace": "default", "name": "payments", "attributes": {"conditions": {"Progressing": "False"}}},
+    {"canonicalId": "demo-cluster/admissionregistration.k8s.io/WebhookConfig/policy-webhook/webhook-policy/_", "kind": "WebhookConfig", "sourceKind": "ValidatingWebhookConfiguration", "name": "policy-webhook"},
+    {"canonicalId": "demo-cluster/core/Event/default/payments.8/event-webhook/_", "kind": "Event", "sourceKind": "Event", "namespace": "default", "name": "payments.8", "attributes": {"type": "Warning", "reason": "FailedCreate", "message": "admission webhook \"policy.example.com\" denied the request: missing required label owner", "count": 2, "lastTimestamp": "2026-05-01T13:30:00Z"}}
+  ],
+  "edges": [
+    {"from": "demo-cluster/apps/Workload/default/Deployment:payments/deploy-payments/_", "to": "demo-cluster/admissionregistration.k8s.io/WebhookConfig/policy-webhook/webhook-policy/_", "kind": "affected_by_webhook", "provenance": {"sourceType": "observed", "state": "observed", "resolver": "webhook-evidence/v1"}},
+    {"from": "demo-cluster/core/Event/default/payments.8/event-webhook/_", "to": "demo-cluster/apps/Workload/default/Deployment:payments/deploy-payments/_", "kind": "reported_by_event", "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "event-involved-object-name/v1", "confidence": 0.7}}
+  ],
+  "collectedAt": "2026-05-01T13:30:05Z",
+  "partial": false,
+  "budgets": {"maxDepth": 2, "storageMaxDepth": 5, "maxNodes": 200, "maxEdges": 400, "nodeCount": 3, "edgeCount": 2, "truncated": false},
+  "rankedEvidence": [
+    {"rank": 1, "source": "event", "nodeId": "demo-cluster/core/Event/default/payments.8/event-webhook/_", "kind": "Event", "severity": "warning", "reason": "FailedCreate", "message": "admission webhook \"policy.example.com\" denied the request: missing required label owner", "confidence": "observed", "score": 90, "timestamp": "2026-05-01T13:30:00Z"}
+  ],
+  "freshness": {"ready": true, "phase": "ready", "cluster": "demo-cluster", "nodeCount": 3, "edgeCount": 2, "lastRefreshAt": "2026-05-01T13:30:05Z"}
+}

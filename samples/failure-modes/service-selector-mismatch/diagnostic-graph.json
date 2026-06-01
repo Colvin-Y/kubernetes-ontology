@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "diagnostic.kubernetes-ontology.io/v1alpha1",
+  "recipe": "service-routing",
+  "lanes": [
+    {"id": "routing", "title": "Routing"},
+    {"id": "runtime-symptoms", "title": "Runtime Symptoms"}
+  ],
+  "entry": {"kind": "Service", "canonicalId": "demo-cluster/core/Service/default/api/api-svc/_", "namespace": "default", "name": "api"},
+  "nodes": [
+    {
+      "canonicalId": "demo-cluster/core/Service/default/api/api-svc/_",
+      "kind": "Service",
+      "sourceKind": "Service",
+      "namespace": "default",
+      "name": "api",
+      "attributes": {"selector": {"app": "api", "track": "stable"}}
+    },
+    {
+      "canonicalId": "demo-cluster/core/Pod/default/api-canary/pod-canary/_",
+      "kind": "Pod",
+      "sourceKind": "Pod",
+      "namespace": "default",
+      "name": "api-canary",
+      "attributes": {"phase": "Running", "labels": {"app": "api", "track": "canary"}}
+    }
+  ],
+  "edges": [],
+  "collectedAt": "2026-05-01T12:00:00Z",
+  "warnings": [
+    {"code": "service_selector_matches_no_pods", "severity": "warning", "message": "Service selector app=api,track=stable does not match any returned Pod", "source": "service-routing", "nextAction": "compare Service selector with Pod labels and rollout labels"}
+  ],
+  "partial": false,
+  "budgets": {"maxDepth": 2, "storageMaxDepth": 5, "maxNodes": 200, "maxEdges": 400, "nodeCount": 2, "edgeCount": 0, "truncated": false},
+  "rankedEvidence": [
+    {"rank": 1, "source": "service-routing", "nodeId": "demo-cluster/core/Service/default/api/api-svc/_", "kind": "Service", "severity": "warning", "reason": "SelectorMismatch", "message": "Service has no selects_pod edges in this slice", "confidence": "observed", "score": 86}
+  ],
+  "freshness": {"ready": true, "phase": "ready", "cluster": "demo-cluster", "nodeCount": 2, "edgeCount": 0, "lastRefreshAt": "2026-05-01T12:00:00Z"}
+}

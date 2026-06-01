@@ -11,8 +11,12 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -169,10 +173,15 @@ func (s *InformerStream) registerNamespacedInformers(handler cache.ResourceEvent
 			factory.Apps().V1().DaemonSets().Informer(),
 			factory.Apps().V1().ReplicaSets().Informer(),
 			factory.Batch().V1().Jobs().Informer(),
+			factory.Autoscaling().V2().HorizontalPodAutoscalers().Informer(),
 			factory.Core().V1().Pods().Informer(),
 			factory.Core().V1().Services().Informer(),
 			factory.Core().V1().PersistentVolumeClaims().Informer(),
 			factory.Core().V1().Events().Informer(),
+			factory.Discovery().V1().EndpointSlices().Informer(),
+			factory.Networking().V1().Ingresses().Informer(),
+			factory.Networking().V1().NetworkPolicies().Informer(),
+			factory.Policy().V1().PodDisruptionBudgets().Informer(),
 			factory.Core().V1().ServiceAccounts().Informer(),
 			factory.Rbac().V1().RoleBindings().Informer(),
 		} {
@@ -191,6 +200,7 @@ func (s *InformerStream) registerClusterScopedInformers(handler cache.ResourceEv
 		factory.Core().V1().PersistentVolumes().Informer(),
 		factory.Storage().V1().StorageClasses().Informer(),
 		factory.Storage().V1().CSIDrivers().Informer(),
+		factory.Storage().V1().VolumeAttachments().Informer(),
 		factory.Rbac().V1().ClusterRoleBindings().Informer(),
 	} {
 		if err := registerInformer(informer, handler, syncs); err != nil {
@@ -321,6 +331,8 @@ func informerChangeKind(obj interface{}) string {
 		return "pod"
 	case *corev1.Service:
 		return "service"
+	case *discoveryv1.EndpointSlice, *networkingv1.Ingress, *networkingv1.NetworkPolicy, *autoscalingv2.HorizontalPodAutoscaler, *policyv1.PodDisruptionBudget, *storagev1.VolumeAttachment:
+		return "topology"
 	case *corev1.PersistentVolumeClaim, *corev1.PersistentVolume, *storagev1.StorageClass, *storagev1.CSIDriver:
 		return "storage"
 	case *corev1.Event:
@@ -362,6 +374,16 @@ func normalizeInformerObject(obj interface{}) interface{} {
 		return &item
 	case corev1.Service:
 		return &item
+	case discoveryv1.EndpointSlice:
+		return &item
+	case networkingv1.Ingress:
+		return &item
+	case networkingv1.NetworkPolicy:
+		return &item
+	case autoscalingv2.HorizontalPodAutoscaler:
+		return &item
+	case policyv1.PodDisruptionBudget:
+		return &item
 	case corev1.PersistentVolumeClaim:
 		return &item
 	case corev1.PersistentVolume:
@@ -377,6 +399,8 @@ func normalizeInformerObject(obj interface{}) interface{} {
 	case storagev1.StorageClass:
 		return &item
 	case storagev1.CSIDriver:
+		return &item
+	case storagev1.VolumeAttachment:
 		return &item
 	case unstructured.Unstructured:
 		return &item
@@ -497,6 +521,7 @@ func snapshotFingerprint(snapshot Snapshot) (uint64, []categoryFingerprint) {
 		{kind: "pod", vals: podFingerprintParts(snapshot)},
 		{kind: "service", vals: serviceFingerprintParts(snapshot)},
 		{kind: "storage", vals: storageFingerprintParts(snapshot)},
+		{kind: "topology", vals: topologyFingerprintParts(snapshot)},
 		{kind: "event", vals: eventFingerprintParts(snapshot)},
 		{kind: "identity/security", vals: identityFingerprintParts(snapshot)},
 	}
@@ -557,6 +582,8 @@ func changedObjectRef(previous, current Snapshot, kind string) (string, string) 
 		return firstChangedRef(serviceRefFingerprints(previous), serviceRefFingerprints(current))
 	case "storage":
 		return firstChangedRef(storageRefFingerprints(previous), storageRefFingerprints(current))
+	case "topology":
+		return firstChangedRef(topologyRefFingerprints(previous), topologyRefFingerprints(current))
 	case "event":
 		return firstChangedRef(eventRefFingerprints(previous), eventRefFingerprints(current))
 	case "identity/security":
@@ -641,6 +668,15 @@ func storageFingerprintParts(snapshot Snapshot) []string {
 	}
 	for _, item := range snapshot.CSIDrivers {
 		out = append(out, csiDriverFingerprint(item))
+	}
+	return out
+}
+
+func topologyFingerprintParts(snapshot Snapshot) []string {
+	refs := topologyRefFingerprints(snapshot)
+	out := make([]string, 0, len(refs))
+	for _, item := range refs {
+		out = append(out, item.fingerprint)
 	}
 	return out
 }
@@ -734,6 +770,29 @@ func storageRefFingerprints(snapshot Snapshot) []refFingerprint {
 	return out
 }
 
+func topologyRefFingerprints(snapshot Snapshot) []refFingerprint {
+	out := make([]refFingerprint, 0, len(snapshot.Ingresses)+len(snapshot.EndpointSlices)+len(snapshot.NetworkPolicies)+len(snapshot.HPAs)+len(snapshot.PodDisruptionBudgets)+len(snapshot.VolumeAttachments))
+	for _, item := range snapshot.Ingresses {
+		out = append(out, refFingerprint{namespace: item.Metadata.Namespace, name: item.Metadata.Name, fingerprint: ingressFingerprint(item)})
+	}
+	for _, item := range snapshot.EndpointSlices {
+		out = append(out, refFingerprint{namespace: item.Metadata.Namespace, name: item.Metadata.Name, fingerprint: endpointSliceFingerprint(item)})
+	}
+	for _, item := range snapshot.NetworkPolicies {
+		out = append(out, refFingerprint{namespace: item.Metadata.Namespace, name: item.Metadata.Name, fingerprint: networkPolicyFingerprint(item)})
+	}
+	for _, item := range snapshot.HPAs {
+		out = append(out, refFingerprint{namespace: item.Metadata.Namespace, name: item.Metadata.Name, fingerprint: hpaFingerprint(item)})
+	}
+	for _, item := range snapshot.PodDisruptionBudgets {
+		out = append(out, refFingerprint{namespace: item.Metadata.Namespace, name: item.Metadata.Name, fingerprint: podDisruptionBudgetFingerprint(item)})
+	}
+	for _, item := range snapshot.VolumeAttachments {
+		out = append(out, refFingerprint{name: item.Metadata.Name, fingerprint: volumeAttachmentFingerprint(item)})
+	}
+	return out
+}
+
 func eventRefFingerprints(snapshot Snapshot) []refFingerprint {
 	out := make([]refFingerprint, 0, len(snapshot.Events))
 	for _, item := range snapshot.Events {
@@ -783,7 +842,7 @@ func replicaSetFingerprint(item resources.ReplicaSet) string {
 }
 
 func podFingerprint(item resources.Pod) string {
-	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s",
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s",
 		item.Metadata.Namespace,
 		item.Metadata.Name,
 		item.Metadata.UID,
@@ -792,8 +851,10 @@ func podFingerprint(item resources.Pod) string {
 		item.Phase,
 		item.Reason,
 		stringMapFingerprint(item.Metadata.Labels),
+		stringMapFingerprint(item.Conditions),
 		ownerReferenceFingerprint(item.OwnerReferences),
 		stringSliceFingerprint(item.ContainerImages),
+		containerStateFingerprint(item.ContainerStates),
 		stringSliceFingerprint(item.ConfigMapRefs)+"/"+stringSliceFingerprint(item.SecretRefs),
 		stringSliceFingerprint(item.PVCRefs),
 	)
@@ -847,15 +908,84 @@ func csiDriverFingerprint(item resources.CSIDriver) string {
 	)
 }
 
+func ingressFingerprint(item resources.Ingress) string {
+	return fmt.Sprintf("ingress/%s/%s/%s/%s/%s",
+		item.Metadata.Namespace,
+		item.Metadata.Name,
+		item.Metadata.UID,
+		stringMapFingerprint(item.Metadata.Labels),
+		stringSliceFingerprint(item.ServiceRefs),
+	)
+}
+
+func endpointSliceFingerprint(item resources.EndpointSlice) string {
+	return fmt.Sprintf("endpointslice/%s/%s/%s/%s/%s/%s",
+		item.Metadata.Namespace,
+		item.Metadata.Name,
+		item.Metadata.UID,
+		item.ServiceName,
+		stringMapFingerprint(item.Metadata.Labels),
+		stringSliceFingerprint(item.PodTargetRefs),
+	)
+}
+
+func networkPolicyFingerprint(item resources.NetworkPolicy) string {
+	return fmt.Sprintf("networkpolicy/%s/%s/%s/%s/%s/%s",
+		item.Metadata.Namespace,
+		item.Metadata.Name,
+		item.Metadata.UID,
+		stringMapFingerprint(item.Metadata.Labels),
+		stringMapFingerprint(item.Selector),
+		stringSliceFingerprint(item.Types),
+	)
+}
+
+func hpaFingerprint(item resources.HPA) string {
+	return fmt.Sprintf("hpa/%s/%s/%s/%s/%d/%d/%d/%d",
+		item.Metadata.Namespace,
+		item.Metadata.Name,
+		item.Metadata.UID,
+		item.ScaleTargetRef,
+		item.MinReplicas,
+		item.MaxReplicas,
+		item.CurrentReplicas,
+		item.DesiredReplicas,
+	)
+}
+
+func podDisruptionBudgetFingerprint(item resources.PodDisruptionBudget) string {
+	return fmt.Sprintf("pdb/%s/%s/%s/%s/%s",
+		item.Metadata.Namespace,
+		item.Metadata.Name,
+		item.Metadata.UID,
+		stringMapFingerprint(item.Metadata.Labels),
+		stringMapFingerprint(item.Selector),
+	)
+}
+
+func volumeAttachmentFingerprint(item resources.VolumeAttachment) string {
+	return fmt.Sprintf("volumeattachment/%s/%s/%s/%s",
+		item.Metadata.Name,
+		item.Metadata.UID,
+		item.VolumeName,
+		item.NodeName,
+	)
+}
+
 func eventFingerprint(item resources.Event) string {
-	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s",
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%d/%s/%s/%s/%s",
 		item.Metadata.Namespace,
 		item.Metadata.Name,
 		item.Metadata.UID,
 		item.InvolvedKind,
 		item.InvolvedName,
+		item.InvolvedUID,
+		item.Type,
+		item.Count,
 		item.Reason,
 		item.Message,
+		timestampFingerprint(item.FirstTimestamp),
+		timestampFingerprint(item.LastTimestamp),
 	)
 }
 
@@ -906,6 +1036,35 @@ func stringSliceFingerprint(in []string) string {
 	copy(out, in)
 	sort.Strings(out)
 	return strings.Join(out, ",")
+}
+
+func containerStateFingerprint(in []resources.ContainerState) string {
+	if len(in) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(in))
+	for _, item := range in {
+		parts = append(parts, fmt.Sprintf("%s/%s/%t/%d/%s/%s/%s/%s/%d",
+			item.Name,
+			item.Image,
+			item.Ready,
+			item.RestartCount,
+			item.State,
+			item.WaitingReason,
+			item.TerminatedReason,
+			item.TerminatedMessage,
+			item.ExitCode,
+		))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
+}
+
+func timestampFingerprint(in *metav1.Time) string {
+	if in == nil || in.IsZero() {
+		return ""
+	}
+	return in.UTC().Format(time.RFC3339Nano)
 }
 
 func subjectFingerprint(kinds, names, namespaces []string) string {

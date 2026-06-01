@@ -3,8 +3,12 @@ package resources
 import (
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,11 +53,26 @@ type Pod struct {
 	ServiceAccount  string
 	OwnerReferences []OwnerReference
 	ContainerImages []string
+	ContainerStates []ContainerState
 	ConfigMapRefs   []string
 	SecretRefs      []string
 	PVCRefs         []string
 	Phase           string
 	Reason          string
+	Conditions      map[string]string
+}
+
+type ContainerState struct {
+	Name              string
+	Image             string
+	Ready             bool
+	RestartCount      int32
+	State             string
+	WaitingReason     string
+	WaitingMessage    string
+	TerminatedReason  string
+	TerminatedMessage string
+	ExitCode          int32
 }
 
 type Node struct {
@@ -114,17 +133,60 @@ type CSIDriver struct {
 }
 
 type Event struct {
-	Metadata     Metadata
-	InvolvedKind string
-	InvolvedName string
-	InvolvedUID  string
-	Reason       string
-	Message      string
+	Metadata           Metadata
+	InvolvedKind       string
+	InvolvedName       string
+	InvolvedUID        string
+	Type               string
+	Reason             string
+	Message            string
+	Count              int32
+	FirstTimestamp     *metav1.Time
+	LastTimestamp      *metav1.Time
+	Source             string
+	ReportingComponent string
 }
 
 type WebhookConfig struct {
 	Metadata Metadata
 	Kind     string
+}
+
+type Ingress struct {
+	Metadata    Metadata
+	ServiceRefs []string
+}
+
+type EndpointSlice struct {
+	Metadata      Metadata
+	ServiceName   string
+	PodTargetRefs []string
+}
+
+type NetworkPolicy struct {
+	Metadata Metadata
+	Selector map[string]string
+	Types    []string
+}
+
+type HPA struct {
+	Metadata        Metadata
+	ScaleTargetRef  string
+	MinReplicas     int32
+	MaxReplicas     int32
+	CurrentReplicas int32
+	DesiredReplicas int32
+}
+
+type PodDisruptionBudget struct {
+	Metadata Metadata
+	Selector map[string]string
+}
+
+type VolumeAttachment struct {
+	Metadata   Metadata
+	VolumeName string
+	NodeName   string
 }
 
 func normalizeOwnerReferences(in []metav1.OwnerReference) []OwnerReference {
@@ -230,6 +292,7 @@ func NormalizeReplicaSet(in appsv1.ReplicaSet) ReplicaSet {
 
 func NormalizePod(in corev1.Pod) Pod {
 	containerImages := make([]string, 0, len(in.Spec.Containers))
+	containerStates := make([]ContainerState, 0, len(in.Status.InitContainerStatuses)+len(in.Status.ContainerStatuses))
 	configMapRefs := make([]string, 0)
 	secretRefs := make([]string, 0)
 	pvcRefs := make([]string, 0)
@@ -244,6 +307,12 @@ func NormalizePod(in corev1.Pod) Pod {
 			}
 		}
 	}
+	for _, status := range in.Status.InitContainerStatuses {
+		containerStates = append(containerStates, normalizeContainerState(status))
+	}
+	for _, status := range in.Status.ContainerStatuses {
+		containerStates = append(containerStates, normalizeContainerState(status))
+	}
 	for _, volume := range in.Spec.Volumes {
 		if volume.ConfigMap != nil {
 			configMapRefs = append(configMapRefs, volume.ConfigMap.Name)
@@ -255,18 +324,47 @@ func NormalizePod(in corev1.Pod) Pod {
 			pvcRefs = append(pvcRefs, volume.PersistentVolumeClaim.ClaimName)
 		}
 	}
+	conditions := make(map[string]string, len(in.Status.Conditions))
+	for _, condition := range in.Status.Conditions {
+		conditions[string(condition.Type)] = string(condition.Status)
+	}
 	return Pod{
 		Metadata:        Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations},
 		NodeName:        in.Spec.NodeName,
 		ServiceAccount:  in.Spec.ServiceAccountName,
 		OwnerReferences: normalizeOwnerReferences(in.OwnerReferences),
 		ContainerImages: containerImages,
+		ContainerStates: containerStates,
 		ConfigMapRefs:   configMapRefs,
 		SecretRefs:      secretRefs,
 		PVCRefs:         pvcRefs,
 		Phase:           string(in.Status.Phase),
 		Reason:          in.Status.Reason,
+		Conditions:      conditions,
 	}
+}
+
+func normalizeContainerState(status corev1.ContainerStatus) ContainerState {
+	out := ContainerState{
+		Name:         status.Name,
+		Image:        status.Image,
+		Ready:        status.Ready,
+		RestartCount: status.RestartCount,
+	}
+	switch {
+	case status.State.Waiting != nil:
+		out.State = "waiting"
+		out.WaitingReason = status.State.Waiting.Reason
+		out.WaitingMessage = status.State.Waiting.Message
+	case status.State.Terminated != nil:
+		out.State = "terminated"
+		out.TerminatedReason = status.State.Terminated.Reason
+		out.TerminatedMessage = status.State.Terminated.Message
+		out.ExitCode = status.State.Terminated.ExitCode
+	case status.State.Running != nil:
+		out.State = "running"
+	}
+	return out
 }
 
 func NormalizeNode(in corev1.Node) Node {
@@ -380,7 +478,20 @@ func storageClassName(spec *string, annotations map[string]string) string {
 }
 
 func NormalizeEvent(in corev1.Event) Event {
-	return Event{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations}, InvolvedKind: in.InvolvedObject.Kind, InvolvedName: in.InvolvedObject.Name, InvolvedUID: string(in.InvolvedObject.UID), Reason: in.Reason, Message: in.Message}
+	return Event{
+		Metadata:           Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations},
+		InvolvedKind:       in.InvolvedObject.Kind,
+		InvolvedName:       in.InvolvedObject.Name,
+		InvolvedUID:        string(in.InvolvedObject.UID),
+		Type:               in.Type,
+		Reason:             in.Reason,
+		Message:            in.Message,
+		Count:              in.Count,
+		FirstTimestamp:     timestampPtr(in.FirstTimestamp),
+		LastTimestamp:      timestampPtr(in.LastTimestamp),
+		Source:             in.Source.Component,
+		ReportingComponent: in.Source.Component,
+	}
 }
 
 func NormalizeMutatingWebhookConfig(in admissionv1.MutatingWebhookConfiguration) WebhookConfig {
@@ -389,4 +500,98 @@ func NormalizeMutatingWebhookConfig(in admissionv1.MutatingWebhookConfiguration)
 
 func NormalizeValidatingWebhookConfig(in admissionv1.ValidatingWebhookConfiguration) WebhookConfig {
 	return WebhookConfig{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Labels: in.Labels, Annotations: in.Annotations}, Kind: "ValidatingWebhookConfiguration"}
+}
+
+func NormalizeIngress(in networkingv1.Ingress) Ingress {
+	refs := make([]string, 0)
+	if in.Spec.DefaultBackend != nil && in.Spec.DefaultBackend.Service != nil {
+		refs = append(refs, in.Spec.DefaultBackend.Service.Name)
+	}
+	for _, rule := range in.Spec.Rules {
+		if rule.HTTP == nil {
+			continue
+		}
+		for _, path := range rule.HTTP.Paths {
+			if path.Backend.Service != nil {
+				refs = append(refs, path.Backend.Service.Name)
+			}
+		}
+	}
+	return Ingress{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations}, ServiceRefs: uniqueStrings(refs)}
+}
+
+func NormalizeEndpointSlice(in discoveryv1.EndpointSlice) EndpointSlice {
+	targets := make([]string, 0)
+	for _, endpoint := range in.Endpoints {
+		if endpoint.TargetRef != nil && endpoint.TargetRef.Kind == "Pod" {
+			targets = append(targets, endpoint.TargetRef.Name)
+		}
+	}
+	return EndpointSlice{
+		Metadata:      Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations},
+		ServiceName:   in.Labels[discoveryv1.LabelServiceName],
+		PodTargetRefs: uniqueStrings(targets),
+	}
+}
+
+func NormalizeNetworkPolicy(in networkingv1.NetworkPolicy) NetworkPolicy {
+	types := make([]string, 0, len(in.Spec.PolicyTypes))
+	for _, policyType := range in.Spec.PolicyTypes {
+		types = append(types, string(policyType))
+	}
+	return NetworkPolicy{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations}, Selector: in.Spec.PodSelector.MatchLabels, Types: types}
+}
+
+func NormalizeHPA(in autoscalingv2.HorizontalPodAutoscaler) HPA {
+	minReplicas := int32(1)
+	if in.Spec.MinReplicas != nil {
+		minReplicas = *in.Spec.MinReplicas
+	}
+	return HPA{
+		Metadata:        Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations},
+		ScaleTargetRef:  in.Spec.ScaleTargetRef.Kind + "/" + in.Spec.ScaleTargetRef.Name,
+		MinReplicas:     minReplicas,
+		MaxReplicas:     in.Spec.MaxReplicas,
+		CurrentReplicas: in.Status.CurrentReplicas,
+		DesiredReplicas: in.Status.DesiredReplicas,
+	}
+}
+
+func NormalizePodDisruptionBudget(in policyv1.PodDisruptionBudget) PodDisruptionBudget {
+	selector := map[string]string{}
+	if in.Spec.Selector != nil {
+		selector = in.Spec.Selector.MatchLabels
+	}
+	return PodDisruptionBudget{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Namespace: in.Namespace, Labels: in.Labels, Annotations: in.Annotations}, Selector: selector}
+}
+
+func NormalizeVolumeAttachment(in storagev1.VolumeAttachment) VolumeAttachment {
+	volumeName := ""
+	if in.Spec.Source.PersistentVolumeName != nil {
+		volumeName = *in.Spec.Source.PersistentVolumeName
+	}
+	return VolumeAttachment{Metadata: Metadata{UID: string(in.UID), Name: in.Name, Labels: in.Labels, Annotations: in.Annotations}, VolumeName: volumeName, NodeName: in.Spec.NodeName}
+}
+
+func timestampPtr(value metav1.Time) *metav1.Time {
+	if value.IsZero() {
+		return nil
+	}
+	return &value
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	return out
 }

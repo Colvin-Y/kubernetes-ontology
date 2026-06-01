@@ -99,6 +99,36 @@
     <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
     <ko:nodeKind>Service</ko:nodeKind>
   </owl:Class>
+  <owl:Class rdf:about="#Ingress">
+    <rdfs:label>Ingress</rdfs:label>
+    <rdfs:comment>A Kubernetes Ingress with Service backend references.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
+    <ko:nodeKind>Ingress</ko:nodeKind>
+  </owl:Class>
+  <owl:Class rdf:about="#EndpointSlice">
+    <rdfs:label>EndpointSlice</rdfs:label>
+    <rdfs:comment>A Kubernetes EndpointSlice with Pod target references.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
+    <ko:nodeKind>EndpointSlice</ko:nodeKind>
+  </owl:Class>
+  <owl:Class rdf:about="#NetworkPolicy">
+    <rdfs:label>NetworkPolicy</rdfs:label>
+    <rdfs:comment>A Kubernetes NetworkPolicy with Pod selector evidence.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
+    <ko:nodeKind>NetworkPolicy</ko:nodeKind>
+  </owl:Class>
+  <owl:Class rdf:about="#HPA">
+    <rdfs:label>HPA</rdfs:label>
+    <rdfs:comment>A Kubernetes HorizontalPodAutoscaler with scale target evidence.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
+    <ko:nodeKind>HPA</ko:nodeKind>
+  </owl:Class>
+  <owl:Class rdf:about="#PodDisruptionBudget">
+    <rdfs:label>PodDisruptionBudget</rdfs:label>
+    <rdfs:comment>A Kubernetes PodDisruptionBudget with selector evidence.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
+    <ko:nodeKind>PodDisruptionBudget</ko:nodeKind>
+  </owl:Class>
   <owl:Class rdf:about="#ConfigMap">
     <rdfs:label>ConfigMap</rdfs:label>
     <rdfs:comment>A Kubernetes ConfigMap referenced by Pods.</rdfs:comment>
@@ -144,6 +174,12 @@
     <rdfs:subClassOf rdf:resource="#ClusterScopedResource"/>
     <rdfs:subClassOf rdf:resource="#StorageClassConsumer"/>
     <ko:nodeKind>PV</ko:nodeKind>
+  </owl:Class>
+  <owl:Class rdf:about="#VolumeAttachment">
+    <rdfs:label>VolumeAttachment</rdfs:label>
+    <rdfs:comment>A Kubernetes VolumeAttachment for a PersistentVolume on a Node.</rdfs:comment>
+    <rdfs:subClassOf rdf:resource="#ClusterScopedResource"/>
+    <ko:nodeKind>VolumeAttachment</ko:nodeKind>
   </owl:Class>
   <owl:Class rdf:about="#StorageClass">
     <rdfs:label>StorageClass</rdfs:label>
@@ -477,6 +513,66 @@
     <ko:defaultSourceType>label_evidence</ko:defaultSourceType>
     <ko:defaultState>inferred</ko:defaultState>
     <ko:resolverHint>helm-labels/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#routes_to_service">
+    <rdfs:label>routes_to_service</rdfs:label>
+    <rdfs:comment>Relates an ingress-like route resource to a Service referenced by backend routing rules.</rdfs:comment>
+    <ko:edgeKind>routes_to_service</ko:edgeKind>
+    <rdfs:domain rdf:resource="#Ingress"/>
+    <rdfs:range rdf:resource="#Service"/>
+    <ko:defaultSourceType>explicit_ref</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>ingress-backend/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#targets_pod">
+    <rdfs:label>targets_pod</rdfs:label>
+    <rdfs:comment>Relates an EndpointSlice to a Pod targetRef observed in its endpoint list.</rdfs:comment>
+    <ko:edgeKind>targets_pod</ko:edgeKind>
+    <rdfs:domain rdf:resource="#EndpointSlice"/>
+    <rdfs:range rdf:resource="#Pod"/>
+    <ko:defaultSourceType>explicit_ref</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>endpointslice-targetref/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#applies_to_pod">
+    <rdfs:label>applies_to_pod</rdfs:label>
+    <rdfs:comment>Relates a NetworkPolicy to Pods selected by its podSelector.</rdfs:comment>
+    <ko:edgeKind>applies_to_pod</ko:edgeKind>
+    <rdfs:domain rdf:resource="#NetworkPolicy"/>
+    <rdfs:range rdf:resource="#Pod"/>
+    <ko:defaultSourceType>selector_match</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>networkpolicy-selector/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#scales_workload">
+    <rdfs:label>scales_workload</rdfs:label>
+    <rdfs:comment>Relates a HorizontalPodAutoscaler to the workload named by scaleTargetRef.</rdfs:comment>
+    <ko:edgeKind>scales_workload</ko:edgeKind>
+    <rdfs:domain rdf:resource="#HPA"/>
+    <rdfs:range rdf:resource="#Workload"/>
+    <ko:defaultSourceType>explicit_ref</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>hpa-scale-target/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#protects_pod">
+    <rdfs:label>protects_pod</rdfs:label>
+    <rdfs:comment>Relates a PodDisruptionBudget to Pods selected by its selector.</rdfs:comment>
+    <ko:edgeKind>protects_pod</ko:edgeKind>
+    <rdfs:domain rdf:resource="#PodDisruptionBudget"/>
+    <rdfs:range rdf:resource="#Pod"/>
+    <ko:defaultSourceType>selector_match</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>pdb-selector/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#attaches_pv">
+    <rdfs:label>attaches_pv</rdfs:label>
+    <rdfs:comment>Relates a VolumeAttachment to the PersistentVolume named by its source.</rdfs:comment>
+    <ko:edgeKind>attaches_pv</ko:edgeKind>
+    <rdfs:domain rdf:resource="#VolumeAttachment"/>
+    <rdfs:range rdf:resource="#PV"/>
+    <ko:defaultSourceType>explicit_ref</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>volumeattachment-source/v1</ko:resolverHint>
   </owl:ObjectProperty>
   <owl:ObjectProperty rdf:about="#related_to">
     <rdfs:label>related_to</rdfs:label>
