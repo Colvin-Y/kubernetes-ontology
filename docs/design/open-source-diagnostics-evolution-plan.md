@@ -561,11 +561,12 @@ Target: under 5 minutes.
 Champion path:
 
 ```bash
-export KO_VERSION=v0.2.0
-helm upgrade --install kubernetes-ontology oci://ghcr.io/colvin-y/charts/kubernetes-ontology \
-  --version "${KO_VERSION}" \
+export KO_VERSION=v0.1.8
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
+  --set image.tag="${KO_VERSION}" \
   --set cluster="demo" \
   --set contextNamespaces='{default}'
 kubectl -n kubernetes-ontology port-forward svc/kubernetes-ontology 18080:18080
@@ -579,8 +580,8 @@ path.
 
 | Issue | Decision |
 | --- | --- |
-| Helm install currently requires repo checkout | Publish chart as OCI or release `.tgz`; make zero-clone install primary. |
-| Secret reads default to enabled | Change planned default to `rbac.readSecrets=false`; make Helm exact evidence opt-in. |
+| Zero-clone Helm install | Ship a release `.tgz` chart as the primary path; OCI packaging can remain a follow-up. |
+| Secret reads are sensitive | Keep `rbac.readSecrets=false` by default; make exact Secret evidence opt-in. |
 | Skill tracks `main`, runtime tracks tags | Skill becomes version-aware bootstrapper or gets tagged/tested per runtime release. |
 | Recipe names differ across CLI/API/viewer/docs | Define one recipe vocabulary and keep old flags/routes as aliases. |
 | Errors lack next operator action | Add `nextCommand` or `nextActions` to CLI/server/viewer where useful. |
@@ -610,8 +611,8 @@ Compatibility:
 
 | Stage | Developer does | Current friction | Plan fix |
 | --- | --- | --- | --- |
-| Discover | Opens README | Product value is clear, but install paths are long | Put one zero-clone path first |
-| Install | Chooses Helm or binary | Helm path requires checkout | Publish OCI/release chart |
+| Discover | Opens README | Product value is clear, but install paths are still dense | Keep one zero-clone path first |
+| Install | Chooses Helm or binary | Helm path depends on GitHub Release reachability | Publish release chart now; evaluate OCI later |
 | First run | Runs status | Needs CLI binary plus port-forward | Add copy-paste recipe with expected output |
 | Diagnose | Runs PodIncident | Recipe vocabulary not unified | Add canonical recipe commands |
 | Inspect | Opens viewer URL | URL state contract incomplete | Add recipe/focus/evidence URL contract |
@@ -624,10 +625,10 @@ Compatibility:
 I open the README because I have a stuck Pod and want to know whether this tool
 can explain ownership and blast radius. I see the safety boundary, which matters.
 Then I hit a split: binary path, Helm path, source path, skill path. If I choose
-Helm today, the command uses `./charts/kubernetes-ontology`, so I need a repo
-checkout before I can evaluate the product. That breaks the five-minute test.
+Helm today, the command downloads a release chart instead of requiring a repo
+checkout, so I can evaluate the product without compiling from source.
 
-The better path is: install chart from a release location, port-forward, run one
+The path is: install chart from a release location, port-forward, run one
 recipe command, get JSON plus a viewer URL. If Secret access is off by default
 and the output says "exact Helm evidence unavailable, label evidence only," I
 trust it more, not less. Honest unknowns beat magic.

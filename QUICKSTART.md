@@ -62,7 +62,7 @@ the CLI at that local server.
 Set the version and choose the release archive for your machine:
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -158,8 +158,9 @@ path above.
 Set the version and image namespace you want to use:
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
 ```
 
 Use the `KO_VERSION` value for the release tag you want to install. If you
@@ -169,7 +170,7 @@ image reference.
 Install the Helm chart:
 
 ```bash
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
   --set image.repository="${KO_IMAGE}" \
@@ -183,14 +184,14 @@ read-only RBAC. The daemon uses those in-cluster credentials only for
 `get`/`list`/`watch` collection. Inside the pod, the server listens on `:18080`
 rather than `0.0.0.0:18080` so Kubernetes IPv4, IPv6, and dual-stack networking
 can use the wildcard listener supported by the runtime. By default the chart
-grants `secrets` `get`/`list`/`watch` permission so Secret nodes and
-`uses_secret` edges can be collected. To run without Secret collection:
+does not grant Secret reads. To include Secret nodes and `uses_secret` edges,
+opt in explicitly:
 
 ```bash
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --reuse-values \
-  --set rbac.readSecrets=false
+  --set rbac.readSecrets=true
 ```
 
 Wait for the server:
@@ -564,6 +565,9 @@ fault-diagnosis workflow and downstream AI-agent consumption.
 It includes additive `schemaVersion`, `recipe`, `lanes`, `partial`,
 `warnings`, `budgets`, `rankedEvidence`, `degradedSources`, and `conflicts`
 fields so agents can tell bounded evidence from complete cluster truth.
+Canonical recipe hints are `pod-incident`, `workload-incident`, `storage-csi`,
+`service-routing`, `identity`, `node-context`, `helm-ownership`, and
+`helm-upgrade-runtime-failure`.
 When resources carry standard Helm metadata, diagnostic graphs can also include
 `HelmRelease` and `HelmChart` nodes connected by `managed_by_helm_release` and
 `installs_chart` edges. These edges are label evidence with confidence scores,
@@ -590,6 +594,7 @@ the Helm output.
 
 An offline reference fixture for this story is available at
 `samples/helm-upgrade-failure/diagnostic-graph.json`.
+Additional failure-mode fixtures live under `samples/failure-modes/`.
 
 Pod-centered diagnostic queries keep shared nodes bounded by default. For
 example, a pod's `ServiceAccount` is shown, but the traversal does not continue
@@ -649,6 +654,13 @@ diagnostic graph from the same page. The Diagnostic Signals panel surfaces
 recipe metadata, freshness, budget truncation, warnings, conflicts, degraded
 sources, and ranked evidence. Evidence and conflict entries focus the related
 node or edge when the fixture or daemon response includes IDs.
+
+Viewer URLs can carry state for handoff between docs, issues, and agents:
+
+```text
+http://127.0.0.1:8765/?diagnostic=1&kind=Pod&namespace=default&name=my-pod&recipe=pod-incident
+http://127.0.0.1:8765/?file=samples/failure-modes/crashloopbackoff/diagnostic-graph.json&focusNode=demo-cluster/core/Pod/default/api-7c9d/pod-crash/_
+```
 
 Select a node and use `Expand 1 hop` to fetch the next layer from the daemon.
 The CLI equivalent is:

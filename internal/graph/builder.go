@@ -50,6 +50,12 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	workloadIDs := make(map[string]model.CanonicalID)
 	nodeIDs := make(map[string]model.CanonicalID)
 	serviceIDs := make(map[string]model.CanonicalID)
+	ingressIDs := make(map[string]model.CanonicalID)
+	endpointSliceIDs := make(map[string]model.CanonicalID)
+	networkPolicyIDs := make(map[string]model.CanonicalID)
+	hpaIDs := make(map[string]model.CanonicalID)
+	pdbIDs := make(map[string]model.CanonicalID)
+	volumeAttachmentIDs := make(map[string]model.CanonicalID)
 	configMapIDs := make(map[string]model.CanonicalID)
 	secretIDs := make(map[string]model.CanonicalID)
 	serviceAccountIDs := make(map[string]model.CanonicalID)
@@ -61,11 +67,14 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	csiDriverIDs := make(map[string]model.CanonicalID)
 	webhookIDs := make(map[string]model.CanonicalID)
 	eventTargetKinds := make(map[string]model.CanonicalID)
+	eventTargetNames := make(map[string]model.CanonicalID)
 
 	for _, workload := range snapshot.Workloads {
 		w := model.NewWorkload(b.cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID, map[string]any{"apiVersion": workload.APIVersion, "replicas": workload.Replicas, "conditions": workload.Conditions})
 		workloadIDs[workload.Metadata.Namespace+"/"+workload.Metadata.Name] = w.ID
 		eventTargetKinds[workload.ControllerKind+"/"+workload.Metadata.UID] = w.ID
+		eventTargetNames[eventTargetNameKey(workload.ControllerKind, workload.Metadata.Namespace, workload.Metadata.Name)] = w.ID
+		eventTargetNames[eventTargetNameKey("Workload", workload.Metadata.Namespace, workload.Metadata.Name)] = w.ID
 		nodes = append(nodes, model.Node{ID: w.ID, Kind: model.NodeKindWorkload, SourceKind: workload.ControllerKind, Name: workload.Metadata.Name, Namespace: workload.Metadata.Namespace, Attributes: w.Attributes})
 		helmResources = appendHelmResource(helmResources, w.ID, model.NodeKindWorkload, workload.ControllerKind, workload.Metadata)
 	}
@@ -75,7 +84,8 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Pod", Namespace: pod.Metadata.Namespace, Name: pod.Metadata.Name, UID: pod.Metadata.UID})
 		podIDs[pod.Metadata.Namespace+"/"+pod.Metadata.Name] = id
 		eventTargetKinds["Pod/"+pod.Metadata.UID] = id
-		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindPod, SourceKind: "Pod", Name: pod.Metadata.Name, Namespace: pod.Metadata.Namespace, Attributes: map[string]any{"phase": pod.Phase, "reason": pod.Reason, "nodeName": pod.NodeName}})
+		eventTargetNames[eventTargetNameKey("Pod", pod.Metadata.Namespace, pod.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindPod, SourceKind: "Pod", Name: pod.Metadata.Name, Namespace: pod.Metadata.Namespace, Attributes: map[string]any{"phase": pod.Phase, "reason": pod.Reason, "nodeName": pod.NodeName, "conditions": pod.Conditions, "containerStates": containerStateAttributes(pod.ContainerStates)}})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindPod, "Pod", pod.Metadata)
 
 		for idx, image := range pod.ContainerImages {
@@ -90,6 +100,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Node", Name: node.Metadata.Name, UID: node.Metadata.UID})
 		nodeIDs[node.Metadata.Name] = id
 		eventTargetKinds["Node/"+node.Metadata.UID] = id
+		eventTargetNames[eventTargetNameKey("Node", "", node.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindNode, SourceKind: "Node", Name: node.Metadata.Name, Attributes: map[string]any{"conditions": node.Conditions}})
 	}
 
@@ -97,13 +108,56 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Service", Namespace: service.Metadata.Namespace, Name: service.Metadata.Name, UID: service.Metadata.UID})
 		serviceIDs[service.Metadata.Namespace+"/"+service.Metadata.Name] = id
 		eventTargetKinds["Service/"+service.Metadata.UID] = id
+		eventTargetNames[eventTargetNameKey("Service", service.Metadata.Namespace, service.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindService, SourceKind: "Service", Name: service.Metadata.Name, Namespace: service.Metadata.Namespace, Attributes: map[string]any{"selector": service.Selector}})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindService, "Service", service.Metadata)
+	}
+
+	for _, ingress := range snapshot.Ingresses {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "networking.k8s.io", Kind: "Ingress", Namespace: ingress.Metadata.Namespace, Name: ingress.Metadata.Name, UID: ingress.Metadata.UID})
+		ingressIDs[ingress.Metadata.Namespace+"/"+ingress.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("Ingress", ingress.Metadata.Namespace, ingress.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindIngress, SourceKind: "Ingress", Name: ingress.Metadata.Name, Namespace: ingress.Metadata.Namespace, Attributes: map[string]any{"serviceRefs": ingress.ServiceRefs}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindIngress, "Ingress", ingress.Metadata)
+	}
+
+	for _, endpointSlice := range snapshot.EndpointSlices {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "discovery.k8s.io", Kind: "EndpointSlice", Namespace: endpointSlice.Metadata.Namespace, Name: endpointSlice.Metadata.Name, UID: endpointSlice.Metadata.UID})
+		endpointSliceIDs[endpointSlice.Metadata.Namespace+"/"+endpointSlice.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("EndpointSlice", endpointSlice.Metadata.Namespace, endpointSlice.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindEndpointSlice, SourceKind: "EndpointSlice", Name: endpointSlice.Metadata.Name, Namespace: endpointSlice.Metadata.Namespace, Attributes: map[string]any{"serviceName": endpointSlice.ServiceName, "podTargetRefs": endpointSlice.PodTargetRefs}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindEndpointSlice, "EndpointSlice", endpointSlice.Metadata)
+	}
+
+	for _, networkPolicy := range snapshot.NetworkPolicies {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "networking.k8s.io", Kind: "NetworkPolicy", Namespace: networkPolicy.Metadata.Namespace, Name: networkPolicy.Metadata.Name, UID: networkPolicy.Metadata.UID})
+		networkPolicyIDs[networkPolicy.Metadata.Namespace+"/"+networkPolicy.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("NetworkPolicy", networkPolicy.Metadata.Namespace, networkPolicy.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindNetworkPolicy, SourceKind: "NetworkPolicy", Name: networkPolicy.Metadata.Name, Namespace: networkPolicy.Metadata.Namespace, Attributes: map[string]any{"selector": networkPolicy.Selector, "policyTypes": networkPolicy.Types}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindNetworkPolicy, "NetworkPolicy", networkPolicy.Metadata)
+	}
+
+	for _, hpa := range snapshot.HPAs {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "autoscaling", Kind: "HPA", Namespace: hpa.Metadata.Namespace, Name: hpa.Metadata.Name, UID: hpa.Metadata.UID})
+		hpaIDs[hpa.Metadata.Namespace+"/"+hpa.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("HorizontalPodAutoscaler", hpa.Metadata.Namespace, hpa.Metadata.Name)] = id
+		eventTargetNames[eventTargetNameKey("HPA", hpa.Metadata.Namespace, hpa.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindHPA, SourceKind: "HorizontalPodAutoscaler", Name: hpa.Metadata.Name, Namespace: hpa.Metadata.Namespace, Attributes: map[string]any{"scaleTargetRef": hpa.ScaleTargetRef, "minReplicas": hpa.MinReplicas, "maxReplicas": hpa.MaxReplicas, "currentReplicas": hpa.CurrentReplicas, "desiredReplicas": hpa.DesiredReplicas}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindHPA, "HorizontalPodAutoscaler", hpa.Metadata)
+	}
+
+	for _, pdb := range snapshot.PodDisruptionBudgets {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "policy", Kind: "PodDisruptionBudget", Namespace: pdb.Metadata.Namespace, Name: pdb.Metadata.Name, UID: pdb.Metadata.UID})
+		pdbIDs[pdb.Metadata.Namespace+"/"+pdb.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("PodDisruptionBudget", pdb.Metadata.Namespace, pdb.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindPodDisruptionBudget, SourceKind: "PodDisruptionBudget", Name: pdb.Metadata.Name, Namespace: pdb.Metadata.Namespace, Attributes: map[string]any{"selector": pdb.Selector}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindPodDisruptionBudget, "PodDisruptionBudget", pdb.Metadata)
 	}
 
 	for _, configMap := range snapshot.ConfigMaps {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "ConfigMap", Namespace: configMap.Metadata.Namespace, Name: configMap.Metadata.Name, UID: configMap.Metadata.UID})
 		configMapIDs[configMap.Metadata.Namespace+"/"+configMap.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("ConfigMap", configMap.Metadata.Namespace, configMap.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindConfigMap, SourceKind: "ConfigMap", Name: configMap.Metadata.Name, Namespace: configMap.Metadata.Namespace})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindConfigMap, "ConfigMap", configMap.Metadata)
 	}
@@ -111,6 +165,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	for _, secret := range snapshot.Secrets {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Secret", Namespace: secret.Metadata.Namespace, Name: secret.Metadata.Name, UID: secret.Metadata.UID})
 		secretIDs[secret.Metadata.Namespace+"/"+secret.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("Secret", secret.Metadata.Namespace, secret.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindSecret, SourceKind: "Secret", Name: secret.Metadata.Name, Namespace: secret.Metadata.Namespace})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindSecret, "Secret", secret.Metadata)
 	}
@@ -119,6 +174,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "ServiceAccount", Namespace: sa.Metadata.Namespace, Name: sa.Metadata.Name, UID: sa.Metadata.UID})
 		serviceAccountIDs[sa.Metadata.Namespace+"/"+sa.Metadata.Name] = id
 		eventTargetKinds["ServiceAccount/"+sa.Metadata.UID] = id
+		eventTargetNames[eventTargetNameKey("ServiceAccount", sa.Metadata.Namespace, sa.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindServiceAccount, SourceKind: "ServiceAccount", Name: sa.Metadata.Name, Namespace: sa.Metadata.Namespace})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindServiceAccount, "ServiceAccount", sa.Metadata)
 	}
@@ -126,6 +182,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	for _, roleBinding := range snapshot.RoleBindings {
 		id := roleBindingID(b.cluster, roleBinding)
 		roleBindingIDs[roleBinding.Metadata.Namespace+"/"+roleBinding.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("RoleBinding", roleBinding.Metadata.Namespace, roleBinding.Metadata.Name)] = id
 		nodes = append(nodes, roleBindingNode(b.cluster, roleBinding))
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindRoleBinding, "RoleBinding", roleBinding.Metadata)
 	}
@@ -133,6 +190,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	for _, clusterRoleBinding := range snapshot.ClusterRoleBindings {
 		id := clusterRoleBindingID(b.cluster, clusterRoleBinding)
 		clusterRoleBindingIDs[clusterRoleBinding.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("ClusterRoleBinding", "", clusterRoleBinding.Metadata.Name)] = id
 		nodes = append(nodes, clusterRoleBindingNode(b.cluster, clusterRoleBinding))
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindClusterRoleBinding, "ClusterRoleBinding", clusterRoleBinding.Metadata)
 	}
@@ -141,6 +199,8 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "PVC", Namespace: pvc.Metadata.Namespace, Name: pvc.Metadata.Name, UID: pvc.Metadata.UID})
 		pvcIDs[pvc.Metadata.Namespace+"/"+pvc.Metadata.Name] = id
 		eventTargetKinds["PersistentVolumeClaim/"+pvc.Metadata.UID] = id
+		eventTargetNames[eventTargetNameKey("PersistentVolumeClaim", pvc.Metadata.Namespace, pvc.Metadata.Name)] = id
+		eventTargetNames[eventTargetNameKey("PVC", pvc.Metadata.Namespace, pvc.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindPVC, SourceKind: "PersistentVolumeClaim", Name: pvc.Metadata.Name, Namespace: pvc.Metadata.Namespace, Attributes: map[string]any{"status": pvc.Status, "storageClassName": pvc.StorageClassName}})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindPVC, "PersistentVolumeClaim", pvc.Metadata)
 	}
@@ -149,6 +209,8 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "PV", Name: pv.Metadata.Name, UID: pv.Metadata.UID})
 		pvIDs[pv.Metadata.Name] = id
 		eventTargetKinds["PersistentVolume/"+pv.Metadata.UID] = id
+		eventTargetNames[eventTargetNameKey("PersistentVolume", "", pv.Metadata.Name)] = id
+		eventTargetNames[eventTargetNameKey("PV", "", pv.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindPV, SourceKind: "PersistentVolume", Name: pv.Metadata.Name, Attributes: map[string]any{"status": pv.Status, "storageClassName": pv.StorageClassName, "csi": pv.CSI}})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindPV, "PersistentVolume", pv.Metadata)
 	}
@@ -156,6 +218,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	for _, storageClass := range snapshot.StorageClasses {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "storage.k8s.io", Kind: "StorageClass", Name: storageClass.Metadata.Name, UID: storageClass.Metadata.UID})
 		storageClassIDs[storageClass.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("StorageClass", "", storageClass.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindStorageClass, SourceKind: "StorageClass", Name: storageClass.Metadata.Name, Attributes: map[string]any{"provisioner": storageClass.Provisioner, "reclaimPolicy": storageClass.ReclaimPolicy, "volumeBindingMode": storageClass.VolumeBindingMode}})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindStorageClass, "StorageClass", storageClass.Metadata)
 	}
@@ -163,13 +226,24 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	for _, csiDriver := range snapshot.CSIDrivers {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "storage.k8s.io", Kind: "CSIDriver", Name: csiDriver.Metadata.Name, UID: csiDriver.Metadata.UID})
 		csiDriverIDs[csiDriver.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("CSIDriver", "", csiDriver.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindCSIDriver, SourceKind: "CSIDriver", Name: csiDriver.Metadata.Name})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindCSIDriver, "CSIDriver", csiDriver.Metadata)
+	}
+
+	for _, attachment := range snapshot.VolumeAttachments {
+		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "storage.k8s.io", Kind: "VolumeAttachment", Name: attachment.Metadata.Name, UID: attachment.Metadata.UID})
+		volumeAttachmentIDs[attachment.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey("VolumeAttachment", "", attachment.Metadata.Name)] = id
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindVolumeAttachment, SourceKind: "VolumeAttachment", Name: attachment.Metadata.Name, Attributes: map[string]any{"volumeName": attachment.VolumeName, "nodeName": attachment.NodeName}})
+		helmResources = appendHelmResource(helmResources, id, model.NodeKindVolumeAttachment, "VolumeAttachment", attachment.Metadata)
 	}
 
 	for _, webhook := range snapshot.WebhookConfigs {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "admissionregistration.k8s.io", Kind: "WebhookConfig", Name: webhook.Metadata.Name, UID: webhook.Metadata.UID})
 		webhookIDs[webhook.Metadata.Name] = id
+		eventTargetNames[eventTargetNameKey(webhook.Kind, "", webhook.Metadata.Name)] = id
+		eventTargetNames[eventTargetNameKey("WebhookConfig", "", webhook.Metadata.Name)] = id
 		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindWebhookConfig, SourceKind: webhook.Kind, Name: webhook.Metadata.Name})
 		helmResources = appendHelmResource(helmResources, id, model.NodeKindWebhookConfig, webhook.Kind, webhook.Metadata)
 	}
@@ -180,10 +254,15 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 
 	for _, event := range snapshot.Events {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Event", Namespace: event.Metadata.Namespace, Name: event.Metadata.Name, UID: event.Metadata.UID})
-		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindEvent, SourceKind: "Event", Name: event.Metadata.Name, Namespace: event.Metadata.Namespace, Attributes: map[string]any{"reason": event.Reason, "message": event.Message}})
+		nodes = append(nodes, model.Node{ID: id, Kind: model.NodeKindEvent, SourceKind: "Event", Name: event.Metadata.Name, Namespace: event.Metadata.Namespace, Attributes: eventAttributes(event)})
 		targetID, ok := eventTargetKinds[event.InvolvedKind+"/"+event.InvolvedUID]
 		if ok {
 			edges = append(edges, explicit.EventReportsOn(id, targetID))
+			continue
+		}
+		targetID, ok = eventTargetNames[eventTargetNameKey(event.InvolvedKind, event.Metadata.Namespace, event.InvolvedName)]
+		if ok {
+			edges = append(edges, explicit.EventReportsOnWithResolver(id, targetID, "event-involved-object-name/v1", 0.7))
 		}
 	}
 
@@ -255,6 +334,66 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 				continue
 			}
 			edges = append(edges, infer.SubjectBoundByRoleBinding(accountID, bindingID))
+		}
+	}
+
+	for _, ingress := range snapshot.Ingresses {
+		ingressID := ingressIDs[ingress.Metadata.Namespace+"/"+ingress.Metadata.Name]
+		for _, ref := range ingress.ServiceRefs {
+			if serviceID, ok := serviceIDs[ingress.Metadata.Namespace+"/"+ref]; ok {
+				edges = append(edges, model.NewEdgeWithResolver(ingressID, serviceID, model.EdgeKindRoutesToService, "ingress-backend/v1"))
+			}
+		}
+	}
+
+	for _, endpointSlice := range snapshot.EndpointSlices {
+		endpointSliceID := endpointSliceIDs[endpointSlice.Metadata.Namespace+"/"+endpointSlice.Metadata.Name]
+		for _, ref := range endpointSlice.PodTargetRefs {
+			if podID, ok := podIDs[endpointSlice.Metadata.Namespace+"/"+ref]; ok {
+				edges = append(edges, model.NewEdgeWithResolver(endpointSliceID, podID, model.EdgeKindTargetsPod, "endpointslice-targetref/v1"))
+			}
+		}
+	}
+
+	for _, networkPolicy := range snapshot.NetworkPolicies {
+		networkPolicyID := networkPolicyIDs[networkPolicy.Metadata.Namespace+"/"+networkPolicy.Metadata.Name]
+		for _, pod := range snapshot.Pods {
+			if pod.Metadata.Namespace != networkPolicy.Metadata.Namespace {
+				continue
+			}
+			if selector.LabelsMatch(networkPolicy.Selector, pod.Metadata.Labels) {
+				edges = append(edges, model.NewEdgeWithResolver(networkPolicyID, podIDs[pod.Metadata.Namespace+"/"+pod.Metadata.Name], model.EdgeKindAppliesToPod, "networkpolicy-selector/v1"))
+			}
+		}
+	}
+
+	for _, hpa := range snapshot.HPAs {
+		hpaID := hpaIDs[hpa.Metadata.Namespace+"/"+hpa.Metadata.Name]
+		_, targetName, ok := strings.Cut(hpa.ScaleTargetRef, "/")
+		if !ok {
+			targetName = hpa.ScaleTargetRef
+		}
+		if targetID, ok := workloadIDs[hpa.Metadata.Namespace+"/"+targetName]; ok {
+			edges = append(edges, model.NewEdgeWithResolver(hpaID, targetID, model.EdgeKindScalesWorkload, "hpa-scale-target/v1"))
+		}
+	}
+
+	for _, pdb := range snapshot.PodDisruptionBudgets {
+		pdbID := pdbIDs[pdb.Metadata.Namespace+"/"+pdb.Metadata.Name]
+		for _, pod := range snapshot.Pods {
+			if pod.Metadata.Namespace != pdb.Metadata.Namespace {
+				continue
+			}
+			if selector.LabelsMatch(pdb.Selector, pod.Metadata.Labels) {
+				edges = append(edges, model.NewEdgeWithResolver(pdbID, podIDs[pod.Metadata.Namespace+"/"+pod.Metadata.Name], model.EdgeKindProtectsPod, "pdb-selector/v1"))
+			}
+		}
+	}
+
+	for _, attachment := range snapshot.VolumeAttachments {
+		attachmentID := volumeAttachmentIDs[attachment.Metadata.Name]
+		if pvID, ok := pvIDs[attachment.VolumeName]; ok {
+			edges = append(edges, model.NewEdgeWithResolver(attachmentID, pvID, model.EdgeKindAttachesPV, "volumeattachment-source/v1"))
 		}
 	}
 
@@ -517,6 +656,65 @@ func findNode(nodes []model.Node, id model.CanonicalID) (model.Node, bool) {
 		}
 	}
 	return model.Node{}, false
+}
+
+func eventTargetNameKey(kind, namespace, name string) string {
+	return kind + "/" + namespace + "/" + name
+}
+
+func eventAttributes(event k8sresources.Event) map[string]any {
+	attrs := map[string]any{
+		"involvedKind": event.InvolvedKind,
+		"involvedName": event.InvolvedName,
+		"involvedUID":  event.InvolvedUID,
+		"type":         event.Type,
+		"reason":       event.Reason,
+		"message":      event.Message,
+		"count":        event.Count,
+	}
+	if event.Source != "" {
+		attrs["source"] = event.Source
+	}
+	if event.ReportingComponent != "" {
+		attrs["reportingComponent"] = event.ReportingComponent
+	}
+	if event.FirstTimestamp != nil {
+		attrs["firstTimestamp"] = event.FirstTimestamp.Time
+	}
+	if event.LastTimestamp != nil {
+		attrs["lastTimestamp"] = event.LastTimestamp.Time
+	}
+	return attrs
+}
+
+func containerStateAttributes(states []k8sresources.ContainerState) []map[string]any {
+	out := make([]map[string]any, 0, len(states))
+	for _, state := range states {
+		item := map[string]any{
+			"name":         state.Name,
+			"image":        state.Image,
+			"ready":        state.Ready,
+			"restartCount": state.RestartCount,
+			"state":        state.State,
+		}
+		if state.WaitingReason != "" {
+			item["waitingReason"] = state.WaitingReason
+		}
+		if state.WaitingMessage != "" {
+			item["waitingMessage"] = state.WaitingMessage
+		}
+		if state.TerminatedReason != "" {
+			item["terminatedReason"] = state.TerminatedReason
+		}
+		if state.TerminatedMessage != "" {
+			item["terminatedMessage"] = state.TerminatedMessage
+		}
+		if state.ExitCode != 0 {
+			item["exitCode"] = state.ExitCode
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func (b *Builder) Evidence() []string {

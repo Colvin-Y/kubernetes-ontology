@@ -698,10 +698,18 @@
           <select id="diagnosticKind">
             <option>Pod</option>
             <option>Workload</option>
+            <option>Node</option>
+            <option>Service</option>
+            <option>Ingress</option>
+            <option>EndpointSlice</option>
+            <option>NetworkPolicy</option>
             <option>PVC</option>
             <option>PV</option>
             <option>StorageClass</option>
             <option>CSIDriver</option>
+            <option>HPA</option>
+            <option>PodDisruptionBudget</option>
+            <option>VolumeAttachment</option>
             <option>HelmRelease</option>
             <option>HelmChart</option>
           </select>
@@ -723,6 +731,10 @@
           <option value="helm-ownership">Helm ownership</option>
           <option value="pod-incident">Pod incident</option>
           <option value="workload-incident">Workload incident</option>
+          <option value="storage-csi">Storage / CSI</option>
+          <option value="service-routing">Service routing</option>
+          <option value="identity">Identity</option>
+          <option value="node-context">Node context</option>
         </select>
       </div>
       <div class="field">
@@ -902,6 +914,12 @@
       RoleBinding: css('--rbac'),
       ClusterRoleBinding: css('--rbac'),
       WebhookConfig: css('--webhook'),
+      Ingress: css('--service'),
+      EndpointSlice: css('--service'),
+      NetworkPolicy: css('--webhook'),
+      HPA: css('--workload'),
+      PodDisruptionBudget: css('--workload'),
+      VolumeAttachment: css('--pv'),
       default: css('--default')
     };
 
@@ -928,19 +946,25 @@
       'served_by_csi_node_agent',
       'managed_by_helm_release',
       'installs_chart',
+      'routes_to_service',
+      'targets_pod',
+      'applies_to_pod',
+      'scales_workload',
+      'protects_pod',
+      'attaches_pv',
       'reported_by_event',
       'affected_by_webhook'
     ]);
 
     const KIND_PRESETS = {
-      core: ['Workload', 'Pod', 'Service', 'Node'],
-      storage: ['PVC', 'PV', 'StorageClass', 'CSIDriver'],
+      core: ['Workload', 'Pod', 'Service', 'Node', 'Ingress', 'EndpointSlice'],
+      storage: ['PVC', 'PV', 'StorageClass', 'CSIDriver', 'VolumeAttachment'],
       identity: ['ServiceAccount', 'RoleBinding', 'ClusterRoleBinding'],
-      evidence: ['Event', 'WebhookConfig', 'ConfigMap', 'Secret', 'HelmRelease', 'HelmChart']
+      evidence: ['Event', 'WebhookConfig', 'ConfigMap', 'Secret', 'HelmRelease', 'HelmChart', 'NetworkPolicy', 'HPA', 'PodDisruptionBudget']
     };
 
-    const NAMESPACED_DIAGNOSTIC_KINDS = new Set(['Pod', 'Workload', 'PVC', 'HelmRelease']);
-    const CLUSTER_SCOPED_DIAGNOSTIC_KINDS = new Set(['PV', 'StorageClass', 'CSIDriver', 'HelmChart']);
+    const NAMESPACED_DIAGNOSTIC_KINDS = new Set(['Pod', 'Workload', 'Service', 'Ingress', 'EndpointSlice', 'NetworkPolicy', 'PVC', 'HPA', 'PodDisruptionBudget', 'HelmRelease']);
+    const CLUSTER_SCOPED_DIAGNOSTIC_KINDS = new Set(['PV', 'StorageClass', 'CSIDriver', 'VolumeAttachment', 'HelmChart', 'Node']);
 
     const TOPOLOGY_FETCH_TIMEOUT_MS = 95000;
     const DIAGNOSTIC_FETCH_TIMEOUT_MS = 35000;
@@ -968,6 +992,7 @@
       diagnosticMaxNodes: '',
       diagnosticMaxEdges: '',
       diagnosticRecipe: '',
+      pendingFocusNodeId: '',
       baseGraph: null,
       expansionLayers: [],
       lastLoader: null,
@@ -1090,6 +1115,7 @@
       if (params.get('maxNodes')) state.diagnosticMaxNodes = params.get('maxNodes');
       if (params.get('maxEdges')) state.diagnosticMaxEdges = params.get('maxEdges');
       if (params.get('recipe')) state.diagnosticRecipe = params.get('recipe');
+      if (params.get('focusNode')) state.pendingFocusNodeId = params.get('focusNode');
       if (params.get('renderer') === 'svg') state.rendererMode = 'svg';
       if (params.get('renderer') === 'cytoscape') state.rendererMode = 'cytoscape';
       el.rendererSelect.value = state.rendererMode;
@@ -1479,10 +1505,22 @@
       state.selectedNodeId = null;
       state.selectedEdgeKey = null;
       state.focusedNodeId = state.normalized.mode === 'topology' ? (state.normalized.entry?.canonicalId || null) : null;
+      applyPendingFocusNode();
       setCanvasState(state.normalized.nodes.length ? 'ready' : 'empty', '', state.normalized.nodes.length ? '' : 'The response contained no nodes.');
       initializeFilters(state.normalized);
       render();
       fitToView();
+    }
+
+    function applyPendingFocusNode() {
+      const target = state.pendingFocusNodeId;
+      if (!target) return;
+      const exists = (state.normalized?.nodes || []).some((node) => node.canonicalId === target);
+      if (!exists) return;
+      state.selectedNodeId = target;
+      state.focusedNodeId = target;
+      state.selectedEdgeKey = null;
+      state.pendingFocusNodeId = '';
     }
 
     function mergeGraph(raw, sourceLabel, layerOptions = {}) {
@@ -3013,23 +3051,29 @@
     function kindRank(kind) {
       const order = {
         WebhookConfig: 0,
-        Service: 1,
-        Workload: 2,
-        Pod: 3,
+        Ingress: 1,
+        Service: 2,
+        EndpointSlice: 3,
+        Workload: 4,
+        HPA: 5,
+        PodDisruptionBudget: 6,
+        Pod: 7,
         ServiceAccount: 4,
         RoleBinding: 4,
         ClusterRoleBinding: 4,
-        ConfigMap: 5,
-        Secret: 5,
-        PVC: 6,
-        PV: 7,
-        StorageClass: 8,
-        CSIDriver: 9,
-        HelmRelease: 10,
-        HelmChart: 11,
-        Node: 12,
-        Image: 13,
-        Event: 14
+        NetworkPolicy: 8,
+        ConfigMap: 9,
+        Secret: 9,
+        PVC: 10,
+        PV: 11,
+        VolumeAttachment: 12,
+        StorageClass: 13,
+        CSIDriver: 14,
+        HelmRelease: 15,
+        HelmChart: 16,
+        Node: 17,
+        Image: 18,
+        Event: 19
       };
       return order[kind] ?? 11;
     }

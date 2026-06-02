@@ -98,7 +98,7 @@ func main() {
 	flag.IntVar(&storageMaxDepth, "storage-max-depth", 5, "Maximum BFS depth for storage and CSI related traversal")
 	flag.IntVar(&maxNodes, "max-nodes", 0, "Maximum diagnostic nodes to return. Empty uses the built-in safe default.")
 	flag.IntVar(&maxEdges, "max-edges", 0, "Maximum diagnostic edges to return. Empty uses the built-in safe default.")
-	flag.StringVar(&diagnosticRecipe, "recipe", "", "Diagnostic recipe hint: pod-incident, workload-incident, helm-ownership, or helm-upgrade-runtime-failure")
+	flag.StringVar(&diagnosticRecipe, "recipe", "", "Diagnostic recipe hint: pod-incident, workload-incident, storage-csi, service-routing, identity, node-context, helm-ownership, or helm-upgrade-runtime-failure")
 	flag.BoolVar(&expandTerminalNodes, "expand-terminal-nodes", false, "Traverse through diagnostic terminal nodes instead of stopping at them")
 	flag.DurationVar(&bootstrapTimeout, "bootstrap-timeout", 2*time.Minute, "Timeout for initial full snapshot bootstrap")
 	flag.BoolVar(&statusOnly, "status-only", false, "Bootstrap runtime and print runtime status instead of querying a diagnostic subgraph")

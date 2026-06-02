@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "diagnostic.kubernetes-ontology.io/v1alpha1",
+  "recipe": "storage-csi",
+  "lanes": [
+    {"id": "storage-binding", "title": "Storage Binding"},
+    {"id": "csi-components", "title": "CSI Components"}
+  ],
+  "entry": {"kind": "PVC", "canonicalId": "demo-cluster/core/PVC/default/data/pvc-data/_", "namespace": "default", "name": "data"},
+  "nodes": [
+    {"canonicalId": "demo-cluster/core/PVC/default/data/pvc-data/_", "kind": "PVC", "sourceKind": "PersistentVolumeClaim", "namespace": "default", "name": "data", "attributes": {"status": "Pending", "storageClassName": "fast-csi"}},
+    {"canonicalId": "demo-cluster/storage.k8s.io/StorageClass/fast-csi/sc-fast/_", "kind": "StorageClass", "sourceKind": "StorageClass", "name": "fast-csi", "attributes": {"provisioner": "csi.example.com"}},
+    {"canonicalId": "demo-cluster/storage.k8s.io/CSIDriver/csi.example.com/_/_", "kind": "CSIDriver", "sourceKind": "CSIDriver", "name": "csi.example.com"},
+    {"canonicalId": "demo-cluster/core/Event/default/data.5/event-provision/_", "kind": "Event", "sourceKind": "Event", "namespace": "default", "name": "data.5", "attributes": {"type": "Warning", "reason": "ProvisioningFailed", "message": "failed to provision volume with StorageClass \"fast-csi\": CSI driver not ready", "count": 5, "lastTimestamp": "2026-05-01T14:00:00Z"}}
+  ],
+  "edges": [
+    {"from": "demo-cluster/core/PVC/default/data/pvc-data/_", "to": "demo-cluster/storage.k8s.io/StorageClass/fast-csi/sc-fast/_", "kind": "uses_storage_class", "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "pvc-storageclass/v1"}},
+    {"from": "demo-cluster/storage.k8s.io/StorageClass/fast-csi/sc-fast/_", "to": "demo-cluster/storage.k8s.io/CSIDriver/csi.example.com/_/_", "kind": "provisioned_by_csi_driver", "provenance": {"sourceType": "inference_rule", "state": "inferred", "resolver": "storageclass-provisioner/v1"}},
+    {"from": "demo-cluster/core/Event/default/data.5/event-provision/_", "to": "demo-cluster/core/PVC/default/data/pvc-data/_", "kind": "reported_by_event", "provenance": {"sourceType": "explicit_ref", "state": "asserted", "resolver": "event-involved-object-name/v1", "confidence": 0.7}}
+  ],
+  "collectedAt": "2026-05-01T14:00:05Z",
+  "warnings": [
+    {"code": "csi_component_rules_missing", "severity": "info", "message": "No CSI controller or node-agent Pods were correlated for csi.example.com", "source": "storage-csi", "nextAction": "configure csiComponentRules if driver component correlation is required"}
+  ],
+  "partial": false,
+  "degradedSources": [
+    {"source": "csi_component_correlation", "status": "not_configured", "reason": "missing_csi_component_rule", "message": "Driver component Pods are not inferred without matching csiComponentRules", "retryable": false}
+  ],
+  "budgets": {"maxDepth": 2, "storageMaxDepth": 5, "maxNodes": 200, "maxEdges": 400, "nodeCount": 4, "edgeCount": 3, "truncated": false},
+  "rankedEvidence": [
+    {"rank": 1, "source": "event", "nodeId": "demo-cluster/core/Event/default/data.5/event-provision/_", "kind": "Event", "severity": "warning", "reason": "ProvisioningFailed", "message": "failed to provision volume with StorageClass \"fast-csi\": CSI driver not ready", "confidence": "observed", "score": 90, "timestamp": "2026-05-01T14:00:00Z"}
+  ],
+  "freshness": {"ready": true, "phase": "ready", "cluster": "demo-cluster", "nodeCount": 4, "edgeCount": 3, "lastRefreshAt": "2026-05-01T14:00:05Z"}
+}

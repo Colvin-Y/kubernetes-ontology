@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.1.8 - 2026-06-01
+
+### Added
+
+- Added diagnostic recipe vocabulary for `storage-csi`, `service-routing`,
+  `identity`, and `node-context` across the CLI/API/viewer contract.
+- Added richer Event and Pod runtime evidence fields, including Event counts
+  and timestamps plus container waiting, terminated, and restart status.
+- Added fallback Event correlation by involved object kind/name when UID
+  evidence is absent.
+- Added topology coverage for Ingress, EndpointSlice, NetworkPolicy,
+  HorizontalPodAutoscaler, PodDisruptionBudget, and VolumeAttachment.
+- Added offline failure-mode fixtures for CrashLoopBackOff, FailedScheduling,
+  Service selector mismatch, missing ConfigMap/Secret, RBAC forbidden,
+  admission webhook failure, and PVC/CSI provisioning failure.
+- Added viewer support for `focusNode` URL state and the expanded recipe and
+  entry-kind vocabulary.
+- Added `UPGRADING.md` with user-facing compatibility and upgrade guidance.
+
+### Changed
+
+- Changed the Helm chart default to `rbac.readSecrets=false`; Secret topology
+  collection now requires an explicit opt-in.
+- Updated release, installation, documentation, and access skill examples for
+  `v0.1.8`.
+
+### Validation
+
+- Local Go test, viewer, Helm, binary, client, schema, and sample checks are
+  expected before tagging.
+
 ## v0.1.7 - 2026-05-06
 
 ### Added

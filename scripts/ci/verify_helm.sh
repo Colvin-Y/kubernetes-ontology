@@ -26,6 +26,10 @@ grep -q -- "- kube-system" "${tmpdir}/default.yaml"
 grep -q "image: \"example.com/kubernetes-ontology:ci\"" "${tmpdir}/default.yaml"
 grep -q "name: kubernetes-ontology-viewer" "${tmpdir}/default.yaml"
 grep -q "/kubernetes-ontology-viewer" "${tmpdir}/default.yaml"
+if grep -q -- "- secrets" "${tmpdir}/default.yaml"; then
+  echo "secret reads rendered by default" >&2
+  exit 1
+fi
 
 helm template kubernetes-ontology "${CHART}" \
   --namespace kubernetes-ontology \
@@ -42,10 +46,10 @@ helm template kubernetes-ontology "${CHART}" \
   --namespace kubernetes-ontology \
   --set image.repository=example.com/kubernetes-ontology \
   --set image.tag=ci \
-  --set rbac.readSecrets=false > "${tmpdir}/no-secrets.yaml"
+  --set rbac.readSecrets=true > "${tmpdir}/with-secrets.yaml"
 
-if grep -q -- "- secrets" "${tmpdir}/no-secrets.yaml"; then
-  echo "secret reads rendered when rbac.readSecrets=false" >&2
+if ! grep -q -- "- secrets" "${tmpdir}/with-secrets.yaml"; then
+  echo "secret reads missing when rbac.readSecrets=true" >&2
   exit 1
 fi
 

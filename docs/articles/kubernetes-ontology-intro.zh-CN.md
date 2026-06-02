@@ -141,8 +141,8 @@ AI Agent 理解集群状态，这个项目应该会有用。
 
 Helm 模式会安装项目自己的 Deployment、Service、ServiceAccount、ConfigMap 和只读
 RBAC，这是服务运行所需的安装 footprint。默认 RBAC 只包含采集资源的
-`get`、`list`、`watch` 权限；Secret 读取默认开启，以便恢复 Secret 节点和
-`uses_secret` 关系；如需关闭可设置 `rbac.readSecrets=false`。
+`get`、`list`、`watch` 权限；Secret 读取默认关闭。只有需要恢复 Secret 节点和
+`uses_secret` 关系时，才显式设置 `rbac.readSecrets=true`。
 
 HTTP API 建议只暴露在本机或受控内网环境，不建议直接作为公网多租户服务。
 

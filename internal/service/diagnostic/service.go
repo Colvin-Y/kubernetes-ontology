@@ -57,6 +57,12 @@ func DefaultTerminalNodeKinds() []api.NodeKind {
 		api.NodeKindImage,
 		api.NodeKindOCIArtifactMetadata,
 		api.NodeKindWebhookConfig,
+		api.NodeKindIngress,
+		api.NodeKindEndpointSlice,
+		api.NodeKindNetworkPolicy,
+		api.NodeKindHPA,
+		api.NodeKindPodDisruptionBudget,
+		api.NodeKindVolumeAttachment,
 	}
 }
 
@@ -433,8 +439,10 @@ func rankEvidence(nodes []api.DiagnosticNode, edges []api.DiagnosticEdge) []api.
 			Message:    message,
 			Confidence: "observed",
 			Score:      score,
+			Timestamp:  evidenceTimestamp(node.Attributes),
 		})
 	}
+	items = append(items, rankPodRuntimeEvidence(nodes)...)
 	items = append(items, rankHelmEvidence(nodes, edges)...)
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].Score != items[j].Score {
@@ -450,6 +458,59 @@ func rankEvidence(nodes []api.DiagnosticNode, edges []api.DiagnosticEdge) []api.
 	}
 	for i := range items {
 		items[i].Rank = i + 1
+	}
+	return items
+}
+
+func rankPodRuntimeEvidence(nodes []api.DiagnosticNode) []api.RankedEvidence {
+	items := make([]api.RankedEvidence, 0)
+	for _, node := range nodes {
+		if node.Kind != api.NodeKindPod {
+			continue
+		}
+		for _, status := range containerStatusMaps(node.Attributes["containerStates"]) {
+			name, _ := status["name"].(string)
+			waitingReason, _ := status["waitingReason"].(string)
+			waitingMessage, _ := status["waitingMessage"].(string)
+			terminatedReason, _ := status["terminatedReason"].(string)
+			terminatedMessage, _ := status["terminatedMessage"].(string)
+			restartCount := numberValue(status["restartCount"])
+			switch {
+			case waitingReason != "":
+				items = append(items, api.RankedEvidence{
+					Source:     "pod_status",
+					NodeID:     node.CanonicalID,
+					Kind:       string(node.Kind),
+					Severity:   "warning",
+					Reason:     waitingReason,
+					Message:    strings.TrimSpace(fmt.Sprintf("container %s is waiting: %s", name, firstNonEmpty(waitingMessage, waitingReason))),
+					Confidence: "observed",
+					Score:      88,
+				})
+			case terminatedReason != "":
+				items = append(items, api.RankedEvidence{
+					Source:     "pod_status",
+					NodeID:     node.CanonicalID,
+					Kind:       string(node.Kind),
+					Severity:   "warning",
+					Reason:     terminatedReason,
+					Message:    strings.TrimSpace(fmt.Sprintf("container %s terminated: %s", name, firstNonEmpty(terminatedMessage, terminatedReason))),
+					Confidence: "observed",
+					Score:      82,
+				})
+			case restartCount > 0:
+				items = append(items, api.RankedEvidence{
+					Source:     "pod_status",
+					NodeID:     node.CanonicalID,
+					Kind:       string(node.Kind),
+					Severity:   "info",
+					Reason:     "ContainerRestarted",
+					Message:    fmt.Sprintf("container %s has restarted %d times", name, int(restartCount)),
+					Confidence: "observed",
+					Score:      65 + restartCount,
+				})
+			}
+		}
 	}
 	return items
 }
@@ -533,6 +594,62 @@ func helmEvidenceScore(confidence *float64, base float64) float64 {
 		return base * 0.5
 	}
 	return base * *confidence
+}
+
+func evidenceTimestamp(attributes map[string]any) *time.Time {
+	for _, key := range []string{"lastTimestamp", "firstTimestamp"} {
+		switch value := attributes[key].(type) {
+		case time.Time:
+			return &value
+		case string:
+			parsed, err := time.Parse(time.RFC3339, value)
+			if err == nil {
+				return &parsed
+			}
+		}
+	}
+	return nil
+}
+
+func containerStatusMaps(raw any) []map[string]any {
+	switch value := raw.(type) {
+	case []map[string]any:
+		return value
+	case []any:
+		out := make([]map[string]any, 0, len(value))
+		for _, item := range value {
+			if mapped, ok := item.(map[string]any); ok {
+				out = append(out, mapped)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func numberValue(raw any) float64 {
+	switch value := raw.(type) {
+	case int:
+		return float64(value)
+	case int32:
+		return float64(value)
+	case int64:
+		return float64(value)
+	case float64:
+		return value
+	default:
+		return 0
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func classifyEventEvidence(reason, message string) (string, float64) {

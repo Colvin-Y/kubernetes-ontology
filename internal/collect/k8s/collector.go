@@ -7,8 +7,12 @@ import (
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,22 +25,28 @@ import (
 )
 
 type Snapshot struct {
-	Workloads           []resources.Workload
-	ReplicaSets         []resources.ReplicaSet
-	Pods                []resources.Pod
-	Nodes               []resources.Node
-	Services            []resources.Service
-	ConfigMaps          []resources.ConfigMap
-	Secrets             []resources.Secret
-	ServiceAccounts     []resources.ServiceAccount
-	RoleBindings        []resources.RoleBinding
-	ClusterRoleBindings []resources.ClusterRoleBinding
-	PVCs                []resources.PVC
-	PVs                 []resources.PV
-	StorageClasses      []resources.StorageClass
-	CSIDrivers          []resources.CSIDriver
-	Events              []resources.Event
-	WebhookConfigs      []resources.WebhookConfig
+	Workloads            []resources.Workload
+	ReplicaSets          []resources.ReplicaSet
+	Pods                 []resources.Pod
+	Nodes                []resources.Node
+	Services             []resources.Service
+	ConfigMaps           []resources.ConfigMap
+	Secrets              []resources.Secret
+	ServiceAccounts      []resources.ServiceAccount
+	RoleBindings         []resources.RoleBinding
+	ClusterRoleBindings  []resources.ClusterRoleBinding
+	PVCs                 []resources.PVC
+	PVs                  []resources.PV
+	StorageClasses       []resources.StorageClass
+	CSIDrivers           []resources.CSIDriver
+	Events               []resources.Event
+	WebhookConfigs       []resources.WebhookConfig
+	Ingresses            []resources.Ingress
+	EndpointSlices       []resources.EndpointSlice
+	NetworkPolicies      []resources.NetworkPolicy
+	HPAs                 []resources.HPA
+	PodDisruptionBudgets []resources.PodDisruptionBudget
+	VolumeAttachments    []resources.VolumeAttachment
 }
 
 type Collector interface {
@@ -131,6 +141,11 @@ func (c *ReadOnlyCollector) Collect(ctx context.Context) (Snapshot, error) {
 		out.RoleBindings = append(out.RoleBindings, partial.RoleBindings...)
 		out.PVCs = append(out.PVCs, partial.PVCs...)
 		out.Events = append(out.Events, partial.Events...)
+		out.Ingresses = append(out.Ingresses, partial.Ingresses...)
+		out.EndpointSlices = append(out.EndpointSlices, partial.EndpointSlices...)
+		out.NetworkPolicies = append(out.NetworkPolicies, partial.NetworkPolicies...)
+		out.HPAs = append(out.HPAs, partial.HPAs...)
+		out.PodDisruptionBudgets = append(out.PodDisruptionBudgets, partial.PodDisruptionBudgets...)
 	}
 	clusterScopedWorkloads, err := c.collectClusterScopedWorkloads(ctx)
 	if err != nil {
@@ -181,6 +196,17 @@ func (c *ReadOnlyCollector) Collect(ctx context.Context) (Snapshot, error) {
 	} else {
 		for _, item := range csiDrivers.Items {
 			out.CSIDrivers = append(out.CSIDrivers, resources.NormalizeCSIDriver(item))
+		}
+
+		volumeAttachments, err := c.client.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+				return Snapshot{}, err
+			}
+		} else {
+			for _, item := range volumeAttachments.Items {
+				out.VolumeAttachments = append(out.VolumeAttachments, resources.NormalizeVolumeAttachment(item))
+			}
 		}
 	}
 
@@ -267,6 +293,61 @@ func (c *ReadOnlyCollector) collectNamespaced(ctx context.Context, ns string) (S
 	}
 	for _, item := range services.Items {
 		out.Services = append(out.Services, resources.NormalizeService(item))
+	}
+
+	ingresses, err := c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+			return Snapshot{}, err
+		}
+	} else {
+		for _, item := range ingresses.Items {
+			out.Ingresses = append(out.Ingresses, resources.NormalizeIngress(item))
+		}
+	}
+
+	endpointSlices, err := c.client.DiscoveryV1().EndpointSlices(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+			return Snapshot{}, err
+		}
+	} else {
+		for _, item := range endpointSlices.Items {
+			out.EndpointSlices = append(out.EndpointSlices, resources.NormalizeEndpointSlice(item))
+		}
+	}
+
+	networkPolicies, err := c.client.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+			return Snapshot{}, err
+		}
+	} else {
+		for _, item := range networkPolicies.Items {
+			out.NetworkPolicies = append(out.NetworkPolicies, resources.NormalizeNetworkPolicy(item))
+		}
+	}
+
+	hpas, err := c.client.AutoscalingV2().HorizontalPodAutoscalers(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+			return Snapshot{}, err
+		}
+	} else {
+		for _, item := range hpas.Items {
+			out.HPAs = append(out.HPAs, resources.NormalizeHPA(item))
+		}
+	}
+
+	pdbs, err := c.client.PolicyV1().PodDisruptionBudgets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if !apierrors.IsForbidden(err) && !apierrors.IsNotFound(err) {
+			return Snapshot{}, err
+		}
+	} else {
+		for _, item := range pdbs.Items {
+			out.PodDisruptionBudgets = append(out.PodDisruptionBudgets, resources.NormalizePodDisruptionBudget(item))
+		}
 	}
 
 	configMaps, err := c.client.CoreV1().ConfigMaps(ns).List(ctx, metav1.ListOptions{})
@@ -393,8 +474,12 @@ func (c *ReadOnlyCollector) scopedNamespaces() []string {
 
 var (
 	_ = appsv1.Deployment{}
+	_ = autoscalingv2.HorizontalPodAutoscaler{}
 	_ = batchv1.Job{}
 	_ = corev1.Pod{}
+	_ = discoveryv1.EndpointSlice{}
+	_ = networkingv1.Ingress{}
+	_ = policyv1.PodDisruptionBudget{}
 	_ = rbacv1.RoleBinding{}
 	_ = storagev1.StorageClass{}
 	_ = admissionv1.MutatingWebhookConfiguration{}

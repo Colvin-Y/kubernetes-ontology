@@ -17,5 +17,8 @@ Available samples:
   local-path provisioner evidence.
 - `helm-upgrade-failure/`: a synthetic Incident Context Pack v1 fixture for a
   Helm upgrade failure that reached Kubernetes when Helm CLI output is missing.
+- `failure-modes/`: offline diagnostic graph fixtures for CrashLoopBackOff,
+  FailedScheduling, Service selector mismatch, missing ConfigMap/Secret, RBAC
+  forbidden, admission webhook denial, and PVC/CSI provisioning failure.
 
 For internal debugging outputs, use `/tmp` or ignored files under `local/`.

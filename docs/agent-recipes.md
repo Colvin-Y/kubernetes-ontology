@@ -13,6 +13,10 @@ The `--recipe` CLI flag and `recipe=...` HTTP parameter are available in
 | --- | --- | --- |
 | `pod-incident` | `Pod` | Start from a bad Pod and rank runtime evidence. |
 | `workload-incident` | `Workload` | Start from a Deployment/StatefulSet-style controller and inspect rollout dependencies. |
+| `storage-csi` | `PVC`, `PV`, `StorageClass`, `CSIDriver`, `VolumeAttachment` | Inspect PVC/PV/StorageClass/CSI and attachment evidence. |
+| `service-routing` | `Service`, `Ingress`, `EndpointSlice`, `NetworkPolicy` | Inspect route, Service selector, EndpointSlice target, and policy evidence. |
+| `identity` | `ServiceAccount`, `RoleBinding`, `ClusterRoleBinding` | Inspect identity and RBAC binding evidence. |
+| `node-context` | `Node` or unscheduled/scheduled `Pod` | Inspect node placement, node conditions, and nearby runtime evidence. |
 | `helm-ownership` | `HelmRelease` or `HelmChart` | Inspect label-derived Helm release/chart provenance. |
 | `helm-upgrade-runtime-failure` | `Pod`, `Workload`, or `HelmRelease` | Diagnose the part of a failed Helm upgrade that reached Kubernetes when Helm CLI output is missing. |
 
@@ -58,3 +62,8 @@ http://127.0.0.1:8765/?file=samples/helm-upgrade-failure/diagnostic-graph.json
 
 The fixture includes `schemaVersion`, `recipe`, `lanes`, `warnings`,
 `degradedSources`, `budgets`, `rankedEvidence`, `conflicts`, and `freshness`.
+
+Additional offline failure-mode fixtures are available under
+`samples/failure-modes/` for CrashLoopBackOff, FailedScheduling, Service
+selector mismatch, missing ConfigMap/Secret, RBAC forbidden, admission webhook,
+and PVC/CSI provisioning cases.

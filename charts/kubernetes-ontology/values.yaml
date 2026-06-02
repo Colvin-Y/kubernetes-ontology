@@ -16,7 +16,7 @@ serviceAccount:
 
 rbac:
   create: true
-  readSecrets: true
+  readSecrets: false
 
 podAnnotations: {}
 podLabels: {}

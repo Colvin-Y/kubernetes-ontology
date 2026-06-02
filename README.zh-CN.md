@@ -42,8 +42,8 @@ daemon 运行时不会：
 - Helm 模式会安装本项目自己的 Deployment、Service、ServiceAccount、
   ConfigMap 和只读 RBAC，让 daemon 和 viewer 能在集群内运行。这些是安装阶段
   的预期资源。chart 授予的 RBAC 只包含对采集资源的 `get`、`list`、
-  `watch` 权限；Secret 读取默认开启，以便采集 Secret 节点和 `uses_secret`
-  关系；如需关闭可设置 `rbac.readSecrets=false`。
+  `watch` 权限；Secret 读取默认关闭。只有需要采集 Secret 节点和
+  `uses_secret` 关系时，才显式设置 `rbac.readSecrets=true`。
 
 HTTP API 建议只暴露在本机或受控内网环境中，不要直接作为公网多租户服务使用。
 
@@ -53,12 +53,28 @@ HTTP API 建议只暴露在本机或受控内网环境中，不要直接作为�
 
 - `Pod`
 - `Workload`
+- `PVC`
+- `PV`
+- `StorageClass`
+- `CSIDriver`
+- `Service`
+- `Ingress`
+- `EndpointSlice`
+- `NetworkPolicy`
+- `ServiceAccount`
+- `RoleBinding`
+- `ClusterRoleBinding`
+- `Node`
+- `HelmRelease`
+- `HelmChart`
 
 可以恢复和展示的关系包括：
 
 - `Pod -> ReplicaSet -> Deployment` 等 ownerReference 链路
 - 自定义 workload 资源，例如 OpenKruise ASTS、Redis Cluster 等 CRD 对象
 - Service selector 到 Pod 的匹配关系
+- Ingress 到 Service、EndpointSlice 到 Pod、NetworkPolicy 到 Pod 的路由与策略证据
+- HPA 到 Workload、PodDisruptionBudget 到 Pod、VolumeAttachment 到 PV 的关系
 - Pod 到 Node、Secret、ConfigMap、ServiceAccount、Image、PVC 的关系
 - PVC、PV、StorageClass、CSI Driver 的存储链路
 - ServiceAccount 到 RoleBinding、ClusterRoleBinding 的证据
@@ -143,7 +159,7 @@ Skill marketplace 对外链接故意指向默认分支，这样 Agent 会拿到�
 `kubernetes-ontology-viewer`。
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 tar -xzf "kubernetes-ontology_${KO_VERSION}_linux_amd64.tar.gz"
 cd "kubernetes-ontology_${KO_VERSION}_linux_amd64"
@@ -205,10 +221,11 @@ streamMode: informer
 `KO_IMAGE` 改成内部地址，或者使用上面的二进制方式。
 
 ```bash
-export KO_VERSION=v0.1.7
+export KO_VERSION=v0.1.8
 export KO_IMAGE=ghcr.io/colvin-y/kubernetes-ontology
+curl -LO "https://github.com/Colvin-Y/kubernetes-ontology/releases/download/${KO_VERSION}/kubernetes-ontology-0.1.8.tgz"
 
-helm upgrade --install kubernetes-ontology ./charts/kubernetes-ontology \
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
   --namespace kubernetes-ontology \
   --create-namespace \
   --set image.repository="${KO_IMAGE}" \
@@ -229,6 +246,15 @@ release tag，然后查询状态：
 
 ```bash
 kubernetes-ontology --server "http://127.0.0.1:18080" --status
+```
+
+如果需要采集 Secret 节点和 `uses_secret` 边，显式开启：
+
+```bash
+helm upgrade --install kubernetes-ontology kubernetes-ontology-0.1.8.tgz \
+  --namespace kubernetes-ontology \
+  --reuse-values \
+  --set rbac.readSecrets=true
 ```
 
 短期试用结束后，用 `Ctrl-C` 停止 `kubectl port-forward`；如果不再长期使用，
@@ -353,6 +379,9 @@ OpenKruise，这是正常情况，不需要为此中断启动。
 诊断返回会额外包含 `partial`、`warnings`、`budgets`、
 `rankedEvidence`、`degradedSources` 和 `conflicts`。Agent 应优先读取
 这些字段，区分“有边界的证据图”和“完整集群事实”。
+当前 recipe 包括 `pod-incident`、`workload-incident`、`storage-csi`、
+`service-routing`、`identity`、`node-context`、`helm-ownership` 和
+`helm-upgrade-runtime-failure`。离线故障样例位于 `samples/failure-modes/`。
 
 展开一个图节点：
 

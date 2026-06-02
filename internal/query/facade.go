@@ -30,6 +30,10 @@ const (
 	DiagnosticRecipeWorkloadIncident          = "workload-incident"
 	DiagnosticRecipeHelmOwnership             = "helm-ownership"
 	DiagnosticRecipeHelmUpgradeRuntimeFailure = "helm-upgrade-runtime-failure"
+	DiagnosticRecipeStorageCSI                = "storage-csi"
+	DiagnosticRecipeServiceRouting            = "service-routing"
+	DiagnosticRecipeIdentity                  = "identity"
+	DiagnosticRecipeNodeContext               = "node-context"
 )
 
 type RuntimeStatus struct {
@@ -124,6 +128,14 @@ func DiagnosticRecipeForEntry(entryKind api.NodeKind, raw string) (string, error
 		return DiagnosticRecipeWorkloadIncident, nil
 	case api.NodeKindHelmRelease, api.NodeKindHelmChart:
 		return DiagnosticRecipeHelmOwnership, nil
+	case api.NodeKindPVC, api.NodeKindPV, api.NodeKindStorageClass, api.NodeKindCSIDriver, api.NodeKindVolumeAttachment:
+		return DiagnosticRecipeStorageCSI, nil
+	case api.NodeKindService, api.NodeKindIngress, api.NodeKindEndpointSlice, api.NodeKindNetworkPolicy:
+		return DiagnosticRecipeServiceRouting, nil
+	case api.NodeKindServiceAccount, api.NodeKindRoleBinding, api.NodeKindClusterRoleBinding:
+		return DiagnosticRecipeIdentity, nil
+	case api.NodeKindNode:
+		return DiagnosticRecipeNodeContext, nil
 	default:
 		return "", nil
 	}
@@ -144,6 +156,14 @@ func normalizeDiagnosticRecipe(raw string) (string, error) {
 		return DiagnosticRecipeHelmOwnership, nil
 	case "helm-upgrade-runtime-failure", "helmupgraderuntimefailure":
 		return DiagnosticRecipeHelmUpgradeRuntimeFailure, nil
+	case "storage-csi", "storagecsi", "kind-helm-storage-csi":
+		return DiagnosticRecipeStorageCSI, nil
+	case "service-routing", "servicerouting":
+		return DiagnosticRecipeServiceRouting, nil
+	case "identity":
+		return DiagnosticRecipeIdentity, nil
+	case "node-context", "nodecontext":
+		return DiagnosticRecipeNodeContext, nil
 	default:
 		return "", fmt.Errorf("%w: unsupported diagnostic recipe %q", ErrInvalidDiagnosticQuery, raw)
 	}
@@ -152,6 +172,32 @@ func normalizeDiagnosticRecipe(raw string) (string, error) {
 func diagnosticLanesForRecipe(recipe string) []api.DiagnosticLane {
 	if recipe == "" {
 		return nil
+	}
+	switch recipe {
+	case DiagnosticRecipeStorageCSI:
+		return []api.DiagnosticLane{
+			{ID: "storage-binding", Title: "Storage Binding", Summary: "PVC, PV, StorageClass, VolumeAttachment, and CSI driver evidence."},
+			{ID: "runtime-symptoms", Title: "Runtime Symptoms", Summary: "Pod status and Events that point at storage readiness."},
+			{ID: "csi-components", Title: "CSI Components", Summary: "Configured CSI controller and node-agent correlations when available."},
+		}
+	case DiagnosticRecipeServiceRouting:
+		return []api.DiagnosticLane{
+			{ID: "routing", Title: "Routing", Summary: "Ingress, Service, EndpointSlice, and selected Pod relationships."},
+			{ID: "policy", Title: "Policy", Summary: "NetworkPolicy selector evidence visible in the graph."},
+			{ID: "runtime-symptoms", Title: "Runtime Symptoms", Summary: "Events and workload or Pod status near the route."},
+		}
+	case DiagnosticRecipeIdentity:
+		return []api.DiagnosticLane{
+			{ID: "identity", Title: "Identity", Summary: "ServiceAccount and RBAC binding evidence."},
+			{ID: "consumers", Title: "Consumers", Summary: "Pods and workloads that use the identity."},
+			{ID: "runtime-symptoms", Title: "Runtime Symptoms", Summary: "Events that mention identity or authorization failures."},
+		}
+	case DiagnosticRecipeNodeContext:
+		return []api.DiagnosticLane{
+			{ID: "node-placement", Title: "Node Placement", Summary: "Pods and storage attachments around a node."},
+			{ID: "node-conditions", Title: "Node Conditions", Summary: "Node condition evidence collected from Kubernetes status."},
+			{ID: "runtime-symptoms", Title: "Runtime Symptoms", Summary: "Events and related runtime evidence."},
+		}
 	}
 	return []api.DiagnosticLane{
 		{
@@ -296,6 +342,18 @@ func normalizeNodeKind(raw string) (api.NodeKind, bool) {
 		return api.NodeKindStorageClass, true
 	case "csidrivers":
 		return api.NodeKindCSIDriver, true
+	case "horizontalpodautoscaler", "horizontalpodautoscalers", "hpa", "hpas":
+		return api.NodeKindHPA, true
+	case "poddisruptionbudgets":
+		return api.NodeKindPodDisruptionBudget, true
+	case "volumeattachments":
+		return api.NodeKindVolumeAttachment, true
+	case "ingresses":
+		return api.NodeKindIngress, true
+	case "endpointslices":
+		return api.NodeKindEndpointSlice, true
+	case "networkpolicies":
+		return api.NodeKindNetworkPolicy, true
 	}
 	kinds := []api.NodeKind{
 		api.NodeKindCluster,
@@ -320,6 +378,12 @@ func normalizeNodeKind(raw string) (api.NodeKind, bool) {
 		api.NodeKindImage,
 		api.NodeKindOCIArtifactMetadata,
 		api.NodeKindWebhookConfig,
+		api.NodeKindIngress,
+		api.NodeKindEndpointSlice,
+		api.NodeKindNetworkPolicy,
+		api.NodeKindHPA,
+		api.NodeKindPodDisruptionBudget,
+		api.NodeKindVolumeAttachment,
 	}
 	for _, kind := range kinds {
 		if strings.EqualFold(raw, string(kind)) {
@@ -331,7 +395,7 @@ func normalizeNodeKind(raw string) (api.NodeKind, bool) {
 
 func isNamespacedDiagnosticKind(kind api.NodeKind) bool {
 	switch kind {
-	case api.NodeKindPV, api.NodeKindStorageClass, api.NodeKindCSIDriver, api.NodeKindHelmChart, api.NodeKindCluster, api.NodeKindNode, api.NodeKindClusterRoleBinding, api.NodeKindWebhookConfig, api.NodeKindImage, api.NodeKindOCIArtifactMetadata:
+	case api.NodeKindPV, api.NodeKindStorageClass, api.NodeKindCSIDriver, api.NodeKindHelmChart, api.NodeKindCluster, api.NodeKindNode, api.NodeKindClusterRoleBinding, api.NodeKindWebhookConfig, api.NodeKindImage, api.NodeKindOCIArtifactMetadata, api.NodeKindVolumeAttachment:
 		return false
 	default:
 		return true

@@ -12,7 +12,7 @@
     },
     "recipe": {
       "type": "string",
-      "description": "Optional product recipe label such as helm-upgrade-runtime-failure."
+      "description": "Optional product recipe label such as pod-incident, storage-csi, service-routing, identity, node-context, helm-ownership, or helm-upgrade-runtime-failure."
     },
     "lanes": {
       "type": "array",
