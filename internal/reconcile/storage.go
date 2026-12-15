@@ -2,8 +2,6 @@ package reconcile
 
 import (
 	"fmt"
-	"sort"
-	"strings"
 
 	collectk8s "github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s/resources"
@@ -163,29 +161,8 @@ func (r *StorageReconciler) rebuildStorageEdges(snapshot collectk8s.Snapshot, cu
 		}
 	}
 
-	for _, pvc := range snapshot.PVCs {
-		pvcID := currentPVCs[pvc.Metadata.Namespace+"/"+pvc.Metadata.Name]
-		if pvc.VolumeName != "" {
-			if pvID, ok := currentPVs[pvc.VolumeName]; ok {
-				if err := r.kernel.UpsertEdge(explicit.PVCBoundToPV(pvcID, pvID)); err != nil {
-					return upserted, err
-				}
-				upserted++
-			}
-		}
-		storageClassName := storageClassNameForPVC(pvc, snapshot.PVs)
-		if storageClassName == "" {
-			continue
-		}
-		storageClassID, ok := currentStorageClasses[storageClassName]
-		if !ok {
-			continue
-		}
-		resolver := "pvc-storageclass/v1"
-		if pvc.StorageClassName == "" {
-			resolver = "pvc-bound-pv-storageclass/v1"
-		}
-		if err := r.kernel.UpsertEdge(explicit.ResourceUsesStorageClass(pvcID, storageClassID, resolver)); err != nil {
+	for _, edge := range explicit.PVCStorageEdges(snapshot.PVCs, snapshot.PVs, currentPVCs, currentPVs, currentStorageClasses) {
+		if err := r.kernel.UpsertEdge(edge); err != nil {
 			return upserted, err
 		}
 		upserted++
@@ -237,7 +214,7 @@ func (r *StorageReconciler) rebuildStorageEdges(snapshot collectk8s.Snapshot, cu
 		}
 		pvNode := pvNode(r.cluster, pv)
 		pvNode.ID = pvID
-		correlation := infer.CorrelatePVToCSIComponents(correlator, pvNode, csiAgentNodeNamesForPV(pv, snapshot), infraPods)
+		correlation := infer.CorrelatePVToCSIComponents(correlator, pvNode, infer.CSIAgentNodeNamesForPV(pv, snapshot), infraPods)
 		for _, edge := range correlation.Edges {
 			if err := r.kernel.UpsertEdge(edge); err != nil {
 				return upserted, err
@@ -394,59 +371,6 @@ func findCSIDriver(csiDrivers []resources.CSIDriver, name string) (resources.CSI
 		}
 	}
 	return resources.CSIDriver{}, false
-}
-
-func storageClassNameForPVC(pvc resources.PVC, pvs []resources.PV) string {
-	if pvc.StorageClassName != "" {
-		return pvc.StorageClassName
-	}
-	if pvc.VolumeName == "" {
-		return ""
-	}
-	for _, pv := range pvs {
-		if pv.Metadata.Name == pvc.VolumeName {
-			return pv.StorageClassName
-		}
-	}
-	return ""
-}
-
-func csiAgentNodeNamesForPV(pv resources.PV, snapshot collectk8s.Snapshot) []string {
-	seen := make(map[string]struct{})
-	addNode := func(nodeName string) {
-		nodeName = strings.TrimSpace(nodeName)
-		if nodeName == "" {
-			return
-		}
-		seen[nodeName] = struct{}{}
-	}
-	addNode(pv.CSI["nodeAffinity"])
-	for _, pvc := range snapshot.PVCs {
-		if pvc.VolumeName != pv.Metadata.Name {
-			continue
-		}
-		for _, pod := range snapshot.Pods {
-			if pod.Metadata.Namespace != pvc.Metadata.Namespace || pod.NodeName == "" || !podReferencesPVC(pod, pvc.Metadata.Name) {
-				continue
-			}
-			addNode(pod.NodeName)
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for nodeName := range seen {
-		out = append(out, nodeName)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func podReferencesPVC(pod resources.Pod, pvcName string) bool {
-	for _, ref := range pod.PVCRefs {
-		if ref == pvcName {
-			return true
-		}
-	}
-	return false
 }
 
 func storageInfraPods(cluster string, snapshot collectk8s.Snapshot) []model.Node {

@@ -509,8 +509,10 @@ The direct CLI alias for filtered relation listing is:
 
 Common relation kinds include:
 
-- `controlled_by`
-- `owns_pod`
+- `managed_by` from a Pod to its direct controller
+- `owns_pod` from the direct controller to its Pod
+- `controlled_by` from a ReplicaSet to its Deployment
+- `has_ancestor_deployment` from a Pod to its inferred Deployment ancestor
 - `scheduled_on`
 - `selects_pod`
 - `uses_config_map`

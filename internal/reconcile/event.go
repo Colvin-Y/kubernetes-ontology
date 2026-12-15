@@ -166,7 +166,7 @@ func eventID(cluster string, event resources.Event) model.CanonicalID {
 
 func eventTargetIDs(cluster string, snapshot collectk8s.Snapshot) map[string]model.CanonicalID {
 	out := make(map[string]model.CanonicalID)
-	for _, workload := range snapshot.Workloads {
+	for _, workload := range snapshot.AllWorkloads() {
 		out[workload.ControllerKind+"/"+workload.Metadata.UID] = model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
 	}
 	for _, pod := range snapshot.Pods {
@@ -192,7 +192,7 @@ func eventTargetIDs(cluster string, snapshot collectk8s.Snapshot) map[string]mod
 
 func workloadIDs(cluster string, snapshot collectk8s.Snapshot) map[string]model.CanonicalID {
 	out := make(map[string]model.CanonicalID, len(snapshot.Workloads))
-	for _, workload := range snapshot.Workloads {
+	for _, workload := range snapshot.AllWorkloads() {
 		out[workload.Metadata.Namespace+"/"+workload.Metadata.Name] = model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
 	}
 	return out

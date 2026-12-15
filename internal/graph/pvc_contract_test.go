@@ -14,7 +14,12 @@ func TestBuilderBuildPVCToPV(t *testing.T) {
 	builder := graph.NewBuilder("cluster-a")
 	snapshot := collectk8s.Snapshot{
 		PVCs: []resources.PVC{{Metadata: resources.Metadata{UID: "pvc-uid", Name: "data-app-0", Namespace: "default"}, VolumeName: "pv-data-app-0", Status: "Bound"}},
-		PVs:  []resources.PV{{Metadata: resources.Metadata{UID: "pv-uid", Name: "pv-data-app-0"}, Status: "Bound", CSI: map[string]string{"driver": "csi.example.io", "handle": "vol-123"}}},
+		PVs: []resources.PV{{
+			Metadata: resources.Metadata{UID: "pv-uid", Name: "pv-data-app-0"},
+			Status:   "Bound",
+			ClaimRef: resources.ClaimReference{Namespace: "default", Name: "data-app-0", UID: "pvc-uid"},
+			CSI:      map[string]string{"driver": "csi.example.io", "handle": "vol-123"},
+		}},
 	}
 
 	_, edges := builder.Build(snapshot)
@@ -173,6 +178,7 @@ func TestBuilderScopesPVCSINodeAgentToConsumingPodNode(t *testing.T) {
 		}},
 		PVs: []resources.PV{{
 			Metadata:         resources.Metadata{UID: "pv-uid", Name: "pv-data"},
+			ClaimRef:         resources.ClaimReference{Namespace: "default", Name: "data", UID: "pvc-uid"},
 			StorageClassName: "open-local",
 			Status:           "Bound",
 			CSI:              map[string]string{"driver": "local.csi.aliyun.com", "handle": "vol-123"},
@@ -182,6 +188,17 @@ func TestBuilderScopesPVCSINodeAgentToConsumingPodNode(t *testing.T) {
 			Provisioner: "local.csi.aliyun.com",
 		}},
 	}
+
+	// A second Pod requests the same volume through a pending claim. Its
+	// node must not be used as evidence for the volume's CSI node agent.
+	snapshot.Pods = append(snapshot.Pods, resources.Pod{
+		Metadata: resources.Metadata{UID: "other-pod", Name: "other", Namespace: "default"},
+		NodeName: "node-b", PVCRefs: []string{"waiting"},
+	})
+	snapshot.PVCs = append(snapshot.PVCs, resources.PVC{
+		Metadata:   resources.Metadata{UID: "other-uid", Name: "waiting", Namespace: "default"},
+		VolumeName: "pv-data", Status: "Pending",
+	})
 
 	nodes, edges := builder.Build(snapshot)
 	agentA, ok := nodeIDByName(nodes, model.NodeKindPod, "kube-system", "open-local-agent-node-a")
@@ -233,6 +250,7 @@ func storageTopologySnapshot() collectk8s.Snapshot {
 		}},
 		PVs: []resources.PV{{
 			Metadata:         resources.Metadata{UID: "pv-uid", Name: "pv-data"},
+			ClaimRef:         resources.ClaimReference{Namespace: "default", Name: "data", UID: "pvc-uid"},
 			StorageClassName: "open-local",
 			Status:           "Bound",
 			CSI:              map[string]string{"driver": "local.csi.aliyun.com", "handle": "vol-123", "nodeAffinity": "node-a"},

@@ -11,7 +11,7 @@ func LabelsMatch(selector, labels map[string]string) bool {
 		return false
 	}
 	for key, value := range selector {
-		if labels[key] != value {
+		if actual, ok := labels[key]; !ok || actual != value {
 			return false
 		}
 	}

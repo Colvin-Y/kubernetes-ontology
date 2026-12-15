@@ -81,7 +81,7 @@ func podSnapshot(label, nodeName, image, phase string) k8s.Snapshot {
 			Metadata:        resources.Metadata{UID: "pod-uid", Name: "app-0", Namespace: "default", Labels: map[string]string{"app": label}},
 			NodeName:        nodeName,
 			ServiceAccount:  "default",
-			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "app", UID: "w1"}},
+			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "app", UID: "w1", Controller: true}},
 			ContainerImages: []string{image},
 			ConfigMapRefs:   []string{"app-config"},
 			SecretRefs:      []string{"app-secret"},

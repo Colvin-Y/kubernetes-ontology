@@ -49,6 +49,10 @@ type Snapshot struct {
 	VolumeAttachments    []resources.VolumeAttachment
 }
 
+func (s Snapshot) AllWorkloads() []resources.Workload {
+	return resources.WorkloadsWithReplicaSets(s.Workloads, s.ReplicaSets)
+}
+
 type Collector interface {
 	Collect(ctx context.Context) (Snapshot, error)
 }

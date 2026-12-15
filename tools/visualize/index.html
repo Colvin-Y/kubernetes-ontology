@@ -925,6 +925,7 @@
 
     const INTERESTING_RELATIONS = new Set([
       'controlled_by',
+      'has_ancestor_deployment',
       'owns_pod',
       'managed_by_controller',
       'served_by_node_daemon',
@@ -1900,7 +1901,7 @@
       for (const node of results) {
         const item = document.createElement('div');
         item.className = 'item clickable';
-        item.innerHTML = `<div class="item-title">${escapeHtml(node.name || node.canonicalId)}</div><div class="item-subtitle">${escapeHtml(node.kind)} ${escapeHtml(node.namespace || 'cluster-scoped')}</div>`;
+        item.innerHTML = `<div class="item-title">${escapeHtml(node.name || node.canonicalId)}</div><div class="item-subtitle">${escapeHtml(node.sourceKind || node.kind)} ${escapeHtml(node.namespace || 'cluster-scoped')}</div>`;
         item.addEventListener('click', () => {
           state.selectedNodeId = node.canonicalId;
           state.selectedEdgeKey = null;
@@ -2125,8 +2126,8 @@
           group: 'nodes',
           data: {
             id: node.canonicalId,
-            label: showText ? shortLabel(node.name || node.canonicalId, 26) : '',
-            sublabel: [node.kind, node.namespace].filter(Boolean).join(' / '),
+            label: showText ? [node.kind === 'Workload' && node.sourceKind, shortLabel(node.name || node.canonicalId, 26)].filter(Boolean).join('\n') : '',
+            sublabel: [node.sourceKind || node.kind, node.namespace].filter(Boolean).join(' / '),
             kind: node.kind,
             namespace: node.namespace || 'cluster-scoped',
             color: colorFor(node.kind),
@@ -2471,7 +2472,7 @@
         kindLabel.setAttribute('y', pos.y + 13);
         kindLabel.setAttribute('class', 'node-kind-label');
         kindLabel.setAttribute('opacity', highlighted ? '1' : '0.38');
-        kindLabel.textContent = [node.kind, node.namespace].filter(Boolean).join(' / ');
+        kindLabel.textContent = [node.sourceKind || node.kind, node.namespace].filter(Boolean).join(' / ');
 
         g.addEventListener('pointerdown', (event) => event.stopPropagation());
         g.addEventListener('click', (event) => {
@@ -3132,7 +3133,7 @@
     function describeNode(node) {
       if (!node) return '';
       const name = node.namespace ? `${node.namespace}/${node.name}` : node.name;
-      return `${node.kind} ${name || node.canonicalId}`;
+      return `${node.sourceKind || node.kind} ${name || node.canonicalId}`;
     }
 
     function edgeKey(edge) {

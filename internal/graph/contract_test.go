@@ -18,7 +18,7 @@ func TestPodFixtureContract(t *testing.T) {
 	builder := graph.NewBuilder("cluster-a")
 	snapshot := collectk8s.Snapshot{
 		Workloads:  []resources.Workload{{Metadata: resources.Metadata{UID: "workload-uid", Name: "frontend", Namespace: "default"}, ControllerKind: "Deployment", Replicas: 1, Conditions: map[string]string{"Progressing": "True"}}},
-		Pods:       []resources.Pod{{Metadata: resources.Metadata{UID: "pod-uid", Name: "frontend-abc123", Namespace: "default", Labels: map[string]string{"app": "frontend"}}, NodeName: "node-a", OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "workload-uid"}}, ContainerImages: []string{"registry.example.com/frontend:v2@sha256:deadbeef"}, ConfigMapRefs: []string{"frontend-config"}, Phase: "Pending", Reason: "ImagePullBackOff"}},
+		Pods:       []resources.Pod{{Metadata: resources.Metadata{UID: "pod-uid", Name: "frontend-abc123", Namespace: "default", Labels: map[string]string{"app": "frontend"}}, NodeName: "node-a", OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "workload-uid", Controller: true}}, ContainerImages: []string{"registry.example.com/frontend:v2@sha256:deadbeef"}, ConfigMapRefs: []string{"frontend-config"}, Phase: "Pending", Reason: "ImagePullBackOff"}},
 		Nodes:      []resources.Node{{Metadata: resources.Metadata{UID: "node-uid", Name: "node-a"}, Conditions: map[string]string{"Ready": "True"}}},
 		Services:   []resources.Service{{Metadata: resources.Metadata{UID: "service-uid", Name: "frontend-svc", Namespace: "default"}, Selector: map[string]string{"app": "frontend"}}},
 		ConfigMaps: []resources.ConfigMap{{Metadata: resources.Metadata{UID: "configmap-uid", Name: "frontend-config", Namespace: "default"}}},

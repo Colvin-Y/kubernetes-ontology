@@ -29,7 +29,7 @@ func NewWorkloadReconciler(cluster string, kernel *graph.Kernel) *WorkloadReconc
 	return &WorkloadReconciler{cluster: cluster, kernel: kernel}
 }
 
-func (r *WorkloadReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name string, change collectk8s.ChangeType) (WorkloadApplyResult, error) {
+func (r *WorkloadReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name string, _ collectk8s.ChangeType) (WorkloadApplyResult, error) {
 	if r.kernel == nil {
 		return WorkloadApplyResult{}, fmt.Errorf("workload reconciler requires kernel")
 	}
@@ -37,85 +37,120 @@ func (r *WorkloadReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name
 		return WorkloadApplyResult{}, fmt.Errorf("workload reconcile requires namespace and name")
 	}
 
-	workloads := findWorkloads(snapshot, namespace, name)
-	if change == collectk8s.ChangeTypeDelete || len(workloads) == 0 {
-		deletedEdges, deletedNodes := r.deleteWorkloadNodes(namespace, name, nil)
-		return WorkloadApplyResult{Applied: deletedNodes > 0 || deletedEdges > 0, Deleted: true, DeletedEdges: deletedEdges, DeletedNodes: deletedNodes}, nil
+	// A delete event may arrive after recreation, or refer to only one
+	// of several workload kinds sharing a name. Trust the current snapshot.
+	var workloads []resources.Workload
+	targets := make(map[model.CanonicalID]resources.Workload)
+	for _, w := range snapshot.AllWorkloads() {
+		if w.Metadata.Namespace != namespace {
+			continue
+		}
+		workloads = append(workloads, w)
+		if w.Metadata.Name == name {
+			id := model.WorkloadID(r.cluster, namespace, w.ControllerKind, name, w.Metadata.UID)
+			targets[id] = w
+		}
 	}
-
-	targetIDs := workloadTargetIDs(r.cluster, workloads)
-	deletedEdges, deletedNodes := r.deleteWorkloadNodes(namespace, name, targetIDs)
-	for _, workload := range workloads {
-		id := model.WorkloadID(r.cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
-		deletedEdges += r.deleteWorkloadScopedEdges(id)
-		if err := r.kernel.UpsertNode(workloadNode(r.cluster, workload)); err != nil {
+	deletedEdges, deletedNodes := r.deleteWorkloadNodes(namespace, name, targets)
+	for _, w := range workloads {
+		id := model.WorkloadID(r.cluster, namespace, w.ControllerKind, w.Metadata.Name, w.Metadata.UID)
+		if _, target := targets[id]; target {
+			deletedEdges += r.deleteWorkloadScopedEdges(id)
+		} else if _, exists := r.kernel.GetNode(id); exists {
+			continue
+		}
+		if err := r.kernel.UpsertNode(workloadNode(r.cluster, w)); err != nil {
 			return WorkloadApplyResult{}, err
 		}
 	}
 
-	upsertedEdges, err := r.rebuildWorkloadEdges(snapshot, targetIDs)
+	added, removed, err := r.syncControlEdges(namespace, workloads, snapshot.Pods)
 	if err != nil {
 		return WorkloadApplyResult{}, err
 	}
-
+	deletedEdges += removed
+	if len(targets) > 0 {
+		n, err := r.rebuildEventEdges(snapshot, targets)
+		if err != nil {
+			return WorkloadApplyResult{}, err
+		}
+		added += n
+	}
 	return WorkloadApplyResult{
-		Applied:       true,
-		UpsertedEdges: upsertedEdges,
+		Applied:       len(targets) > 0 || deletedNodes > 0 || deletedEdges > 0 || added > 0,
+		Deleted:       len(targets) == 0,
+		UpsertedEdges: added,
 		DeletedEdges:  deletedEdges,
 		DeletedNodes:  deletedNodes,
 	}, nil
 }
 
-func (r *WorkloadReconciler) rebuildWorkloadEdges(snapshot collectk8s.Snapshot, targetIDs map[model.CanonicalID]struct{}) (int, error) {
-	upserted := 0
-	resolver := owner.NewChainResolver(r.cluster, snapshot.Workloads, snapshot.ReplicaSets)
-	workloadIDSet := workloadIDSet(r.cluster, snapshot.Workloads)
-	for _, pod := range snapshot.Pods {
-		podID := podID(r.cluster, pod)
-		targets := resolver.ResolvePodWorkloads(pod)
-		if !containsWorkloadTarget(targets, targetIDs) {
+// A change to an intermediate ReplicaSet can invalidate a Pod-to-Deployment
+// edge with neither endpoint on the ReplicaSet. Diff the namespace's control
+// edges so unrelated relations and unchanged evidence are left intact.
+func (r *WorkloadReconciler) syncControlEdges(namespace string, workloads []resources.Workload, pods []resources.Pod) (int, int, error) {
+	resolver := owner.NewChainResolver(r.cluster, workloads, nil)
+	pending := make(map[string]model.Edge)
+	for _, pod := range pods {
+		if pod.Metadata.Namespace != namespace {
 			continue
 		}
-		for _, target := range targets {
-			if err := r.kernel.UpsertEdge(owner.PodManagedByWorkload(podID, target.ID)); err != nil {
-				return upserted, err
-			}
-			if err := r.kernel.UpsertEdge(owner.WorkloadOwnsPod(target.ID, podID)); err != nil {
-				return upserted, err
-			}
-			upserted += 2
+		id := podID(r.cluster, pod)
+		if _, exists := r.kernel.GetNode(id); !exists {
+			continue
+		}
+		for _, edge := range resolver.PodEdges(id, pod) {
+			pending[edge.Key()] = edge
 		}
 	}
-	for _, workload := range snapshot.Workloads {
-		workloadID := model.WorkloadID(r.cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
-		for _, target := range resolver.ResolveWorkloadOwners(workload) {
-			if target.ID == workloadID {
-				continue
-			}
-			_, childInScope := targetIDs[workloadID]
-			_, parentInScope := targetIDs[target.ID]
-			if !childInScope && !parentInScope {
-				continue
-			}
-			if _, ok := workloadIDSet[target.ID]; !ok {
-				continue
-			}
-			if err := r.kernel.UpsertEdge(owner.WorkloadControlledBy(workloadID, target.ID)); err != nil {
-				return upserted, err
-			}
-			upserted++
+	for _, w := range workloads {
+		id := model.WorkloadID(r.cluster, namespace, w.ControllerKind, w.Metadata.Name, w.Metadata.UID)
+		for _, target := range resolver.ResolveWorkloadOwners(w) {
+			edge := owner.WorkloadControlledBy(id, target.ID)
+			pending[edge.Key()] = edge
 		}
 	}
 
-	targets := workloadTargets(r.cluster, snapshot.Workloads, targetIDs)
+	removed, added := 0, 0
+	for _, edge := range r.kernel.ListEdges() {
+		switch edge.Kind {
+		case model.EdgeKindManagedBy, model.EdgeKindOwnsPod, model.EdgeKindControlledBy, model.EdgeKindHasAncestorDeployment:
+		default:
+			continue
+		}
+		node, ok := r.kernel.GetNode(edge.From)
+		if !ok || node.Namespace != namespace {
+			continue
+		}
+		key := edge.Key()
+		if _, ok := pending[key]; ok {
+			delete(pending, key)
+			continue
+		}
+		if err := r.kernel.DeleteEdge(key); err != nil {
+			return added, removed, err
+		}
+		removed++
+	}
+	for _, edge := range pending {
+		if err := r.kernel.UpsertEdge(edge); err != nil {
+			return added, removed, err
+		}
+		added++
+	}
+	return added, removed, nil
+}
+
+func (r *WorkloadReconciler) rebuildEventEdges(snapshot collectk8s.Snapshot, targets map[model.CanonicalID]resources.Workload) (int, error) {
+	upserted := 0
 	for _, event := range snapshot.Events {
 		eventNodeID := eventID(r.cluster, event)
 		if _, ok := r.kernel.GetNode(eventNodeID); !ok {
 			continue
 		}
-		for _, target := range targets {
-			if event.InvolvedKind == target.Kind && event.InvolvedUID == target.UID {
-				if err := r.kernel.UpsertEdge(explicit.EventReportsOn(eventNodeID, target.ID)); err != nil {
+		for id, target := range targets {
+			if event.InvolvedKind == target.ControllerKind && event.InvolvedUID == target.Metadata.UID {
+				if err := r.kernel.UpsertEdge(explicit.EventReportsOn(eventNodeID, id)); err != nil {
 					return upserted, err
 				}
 				upserted++
@@ -128,15 +163,15 @@ func (r *WorkloadReconciler) rebuildWorkloadEdges(snapshot collectk8s.Snapshot, 
 		if event.Reason != "FailedCreate" && event.Reason != "FailedAdmission" {
 			continue
 		}
-		for _, target := range targets {
-			if event.Metadata.Namespace != target.Namespace || event.InvolvedName != target.Name {
+		for id, target := range targets {
+			if event.Metadata.Namespace != target.Metadata.Namespace || event.InvolvedName != target.Metadata.Name {
 				continue
 			}
 			for _, webhookID := range webhooks {
 				if _, ok := r.kernel.GetNode(webhookID); !ok {
 					continue
 				}
-				if err := r.kernel.UpsertEdge(infer.WorkloadAffectedByWebhook(target.ID, webhookID)); err != nil {
+				if err := r.kernel.UpsertEdge(infer.WorkloadAffectedByWebhook(id, webhookID)); err != nil {
 					return upserted, err
 				}
 				upserted++
@@ -148,16 +183,7 @@ func (r *WorkloadReconciler) rebuildWorkloadEdges(snapshot collectk8s.Snapshot, 
 	return upserted, nil
 }
 
-func containsWorkloadTarget(targets []owner.WorkloadTarget, ids map[model.CanonicalID]struct{}) bool {
-	for _, target := range targets {
-		if _, ok := ids[target.ID]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *WorkloadReconciler) deleteWorkloadNodes(namespace, name string, keep map[model.CanonicalID]struct{}) (int, int) {
+func (r *WorkloadReconciler) deleteWorkloadNodes(namespace, name string, keep map[model.CanonicalID]resources.Workload) (int, int) {
 	deletedEdges := 0
 	deletedNodes := 0
 	for _, node := range r.kernel.ListNodes() {
@@ -188,12 +214,10 @@ func (r *WorkloadReconciler) deleteWorkloadScopedEdges(workloadID model.Canonica
 
 func isWorkloadScopedEdge(edge model.Edge, workloadID model.CanonicalID) bool {
 	switch edge.Kind {
-	case model.EdgeKindOwnsPod, model.EdgeKindAffectedByWebhook:
+	case model.EdgeKindAffectedByWebhook:
 		return edge.From == workloadID
-	case model.EdgeKindManagedBy, model.EdgeKindReportedByEvent:
+	case model.EdgeKindReportedByEvent:
 		return edge.To == workloadID
-	case model.EdgeKindControlledBy:
-		return edge.From == workloadID || edge.To == workloadID
 	default:
 		return false
 	}
@@ -209,16 +233,6 @@ func incidentEdgeCount(kernel *graph.Kernel, id model.CanonicalID) int {
 	return count
 }
 
-func findWorkloads(snapshot collectk8s.Snapshot, namespace, name string) []resources.Workload {
-	out := make([]resources.Workload, 0)
-	for _, workload := range snapshot.Workloads {
-		if workload.Metadata.Namespace == namespace && workload.Metadata.Name == name {
-			out = append(out, workload)
-		}
-	}
-	return out
-}
-
 func workloadNode(cluster string, workload resources.Workload) model.Node {
 	w := model.NewWorkload(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID, map[string]any{"apiVersion": workload.APIVersion, "replicas": workload.Replicas, "conditions": workload.Conditions})
 	return model.Node{
@@ -229,39 +243,4 @@ func workloadNode(cluster string, workload resources.Workload) model.Node {
 		Namespace:  workload.Metadata.Namespace,
 		Attributes: w.Attributes,
 	}
-}
-
-func workloadTargetIDs(cluster string, workloads []resources.Workload) map[model.CanonicalID]struct{} {
-	out := make(map[model.CanonicalID]struct{}, len(workloads))
-	for _, workload := range workloads {
-		out[model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)] = struct{}{}
-	}
-	return out
-}
-
-func workloadIDSet(cluster string, workloads []resources.Workload) map[model.CanonicalID]struct{} {
-	out := make(map[model.CanonicalID]struct{}, len(workloads))
-	for _, workload := range workloads {
-		out[model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)] = struct{}{}
-	}
-	return out
-}
-
-func workloadTargets(cluster string, workloads []resources.Workload, ids map[model.CanonicalID]struct{}) []owner.WorkloadTarget {
-	out := make([]owner.WorkloadTarget, 0, len(ids))
-	for _, workload := range workloads {
-		id := model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
-		if _, ok := ids[id]; !ok {
-			continue
-		}
-		out = append(out, owner.WorkloadTarget{
-			ID:         id,
-			APIVersion: workload.APIVersion,
-			Kind:       workload.ControllerKind,
-			Namespace:  workload.Metadata.Namespace,
-			Name:       workload.Metadata.Name,
-			UID:        workload.Metadata.UID,
-		})
-	}
-	return out
 }

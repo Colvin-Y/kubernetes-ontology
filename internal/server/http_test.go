@@ -70,6 +70,65 @@ func TestHandlerServesStatusEntitiesAndDiagnostics(t *testing.T) {
 	}
 }
 
+func TestStatusCountsUniqueNodesAndEdgesAfterRebuild(t *testing.T) {
+	ctx := context.Background()
+	// Both Pods share one image. The first references it twice, so the
+	// graph contains three nodes and two distinct uses_image edges.
+	const image = "nginx:1.28.0-alpine"
+	client := fake.NewSimpleClientset(
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-a", Namespace: "default", UID: "p1"},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{
+				{Name: "web", Image: image},
+				{Name: "aux", Image: image},
+			}},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web-b", Namespace: "default", UID: "p2"},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: image}}},
+		},
+	)
+	manager := runtime.NewManager("cluster-a", collectk8s.NewReadOnlyCollector(client, "cluster-a", "default"))
+	if err := manager.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(NewHandler(manager))
+	defer server.Close()
+
+	checkCounts := func(stage string) {
+		t.Helper()
+		var status query.RuntimeStatus
+		var entities, relations struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		getJSON(t, server.URL+"/status", &status)
+		getJSON(t, server.URL+"/entities", &entities)
+		getJSON(t, server.URL+"/relations", &relations)
+		nodes, edges := len(entities.Items), len(relations.Items)
+		if nodes != 3 || edges != 2 {
+			t.Fatalf("%s: listed %d nodes and %d edges, want 3 and 2", stage, nodes, edges)
+		}
+		if status.NodeCount != nodes || status.EdgeCount != edges {
+			t.Errorf("%s: /status reports %d nodes and %d edges, lists contain %d and %d", stage, status.NodeCount, status.EdgeCount, nodes, edges)
+		}
+	}
+	checkCounts("startup")
+	podUpdate := collectk8s.ChangeEvent{
+		Kind: "pod", Namespace: "default", Name: "web-a", Change: collectk8s.ChangeTypeUpsert,
+	}
+	if err := manager.Apply(ctx, podUpdate); err != nil {
+		t.Fatal(err)
+	}
+	checkCounts("pod update")
+	if err := manager.Apply(ctx, collectk8s.ChangeEvent{Kind: "poll", Change: collectk8s.ChangeTypeUpsert}); err != nil {
+		t.Fatal(err)
+	}
+	checkCounts("full rebuild")
+	if status := manager.Status(); status.FullRebuildCount != 2 || status.PodNarrowCount != 1 {
+		t.Fatalf("expected two full rebuilds and one Pod update, got %d and %d", status.FullRebuildCount, status.PodNarrowCount)
+	}
+}
+
 func TestDiagnosticResponseIncludesIncidentMetadata(t *testing.T) {
 	server := httptest.NewServer(NewHandler(stubRuntime{diagnosticResult: api.DiagnosticSubgraph{
 		Recipe: query.DiagnosticRecipeHelmUpgradeRuntimeFailure,

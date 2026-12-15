@@ -14,7 +14,7 @@ func TestFullReconcilerBuild(t *testing.T) {
 		Pods: []resources.Pod{{
 			Metadata:        resources.Metadata{UID: "p1", Name: "frontend-abc123", Namespace: "default", Labels: map[string]string{"app": "frontend"}},
 			NodeName:        "node-a",
-			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1"}},
+			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1", Controller: true}},
 			ContainerImages: []string{"registry.example.com/frontend:v1@sha256:deadbeef"},
 		}},
 		Nodes: []resources.Node{{Metadata: resources.Metadata{UID: "n1", Name: "node-a"}}},
@@ -41,7 +41,7 @@ func TestFullReconcilerRebuild(t *testing.T) {
 		Workloads: []resources.Workload{{Metadata: resources.Metadata{UID: "w1", Name: "frontend", Namespace: "default"}, ControllerKind: "Deployment"}},
 		Pods: []resources.Pod{{
 			Metadata:        resources.Metadata{UID: "p1", Name: "frontend-abc123", Namespace: "default"},
-			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1"}},
+			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1", Controller: true}},
 		}},
 	}
 	result := reconciler.Rebuild(snapshot)

@@ -2,9 +2,12 @@ package infer
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
+	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s/resources"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/model"
 )
 
@@ -105,6 +108,27 @@ func NewCSIComponentRegistry(rules []CSIComponentRule) *Registry {
 		correlators = append(correlators, componentRuleCorrelator{rule: rule})
 	}
 	return NewRegistry(correlators...)
+}
+
+// CSIAgentNodeNamesForPV uses the volume's own affinity and only treats
+// a Pod as a consumer if its claim is bound to this specific volume.
+func CSIAgentNodeNamesForPV(pv resources.PV, snapshot k8s.Snapshot) []string {
+	var names []string
+	if node := pv.CSI["nodeAffinity"]; node != "" {
+		names = append(names, node)
+	}
+	for _, pvc := range snapshot.PVCs {
+		if !pv.BoundTo(pvc) {
+			continue
+		}
+		for _, pod := range snapshot.Pods {
+			if pod.Metadata.Namespace == pvc.Metadata.Namespace && pod.NodeName != "" && slices.Contains(pod.PVCRefs, pvc.Metadata.Name) {
+				names = append(names, pod.NodeName)
+			}
+		}
+		break
+	}
+	return names
 }
 
 func CorrelatePVToCSIComponents(correlator CSICorrelator, pv model.Node, nodeNames []string, infraPods []model.Node) CorrelationResult {

@@ -278,10 +278,13 @@ func TestFacadeQueryDiagnosticSubgraphFromWorkloadIncludesStorage(t *testing.T) 
 		PVCs: []resources.PVC{{
 			Metadata:         resources.Metadata{UID: "pvc1", Name: "data", Namespace: "default"},
 			VolumeName:       "pv-data",
+			Status:           "Bound",
 			StorageClassName: "standard",
 		}},
 		PVs: []resources.PV{{
 			Metadata:         resources.Metadata{UID: "pv1", Name: "pv-data"},
+			Status:           "Bound",
+			ClaimRef:         resources.ClaimReference{Namespace: "default", Name: "data", UID: "pvc1"},
 			StorageClassName: "standard",
 		}},
 		StorageClasses: []resources.StorageClass{{
@@ -323,10 +326,13 @@ func TestFacadeQueryDiagnosticSubgraphFromPVC(t *testing.T) {
 		PVCs: []resources.PVC{{
 			Metadata:         resources.Metadata{UID: "pvc1", Name: "data", Namespace: "default"},
 			VolumeName:       "pv-data",
+			Status:           "Bound",
 			StorageClassName: "standard",
 		}},
 		PVs: []resources.PV{{
 			Metadata:         resources.Metadata{UID: "pv1", Name: "pv-data"},
+			Status:           "Bound",
+			ClaimRef:         resources.ClaimReference{Namespace: "default", Name: "data", UID: "pvc1"},
 			StorageClassName: "standard",
 		}},
 		StorageClasses: []resources.StorageClass{{

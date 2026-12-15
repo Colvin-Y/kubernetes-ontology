@@ -163,11 +163,11 @@ func (r *PodReconciler) rebuildPodEdges(snapshot k8s.Snapshot, pod resources.Pod
 			upserted++
 		}
 	}
-	for _, target := range ownerResolver.ResolvePodWorkloads(pod) {
-		if err := r.upsertOwnerEdges(id, target.ID); err != nil {
+	for _, edge := range ownerResolver.PodEdges(id, pod) {
+		if err := r.kernel.UpsertEdge(edge); err != nil {
 			return upserted, err
 		}
-		upserted += 2
+		upserted++
 	}
 	for _, service := range snapshot.Services {
 		if service.Metadata.Namespace != pod.Metadata.Namespace || !selector.LabelsMatch(service.Selector, pod.Metadata.Labels) {
@@ -179,13 +179,6 @@ func (r *PodReconciler) rebuildPodEdges(snapshot k8s.Snapshot, pod resources.Pod
 		upserted++
 	}
 	return upserted, nil
-}
-
-func (r *PodReconciler) upsertOwnerEdges(podID, workloadID model.CanonicalID) error {
-	if err := r.kernel.UpsertEdge(owner.PodManagedByWorkload(podID, workloadID)); err != nil {
-		return err
-	}
-	return r.kernel.UpsertEdge(owner.WorkloadOwnsPod(workloadID, podID))
 }
 
 func (r *PodReconciler) pruneImages(imageIDs []model.CanonicalID) int {
@@ -215,7 +208,7 @@ func (r *PodReconciler) nodeReferenced(id model.CanonicalID) bool {
 
 func isPodScopedEdge(edge model.Edge, podID model.CanonicalID) bool {
 	switch edge.Kind {
-	case model.EdgeKindScheduledOn, model.EdgeKindUsesConfigMap, model.EdgeKindUsesSecret, model.EdgeKindUsesServiceAccount, model.EdgeKindMountsPVC, model.EdgeKindUsesImage, model.EdgeKindManagedBy:
+	case model.EdgeKindScheduledOn, model.EdgeKindUsesConfigMap, model.EdgeKindUsesSecret, model.EdgeKindUsesServiceAccount, model.EdgeKindMountsPVC, model.EdgeKindUsesImage, model.EdgeKindManagedBy, model.EdgeKindHasAncestorDeployment:
 		return edge.From == podID
 	case model.EdgeKindOwnsPod, model.EdgeKindSelectsPod:
 		return edge.To == podID

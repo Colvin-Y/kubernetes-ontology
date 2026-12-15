@@ -7,6 +7,7 @@ type EdgeKind string
 const (
 	EdgeKindBelongsToNamespace         EdgeKind = "belongs_to_namespace"
 	EdgeKindManagedBy                  EdgeKind = "managed_by"
+	EdgeKindHasAncestorDeployment      EdgeKind = "has_ancestor_deployment"
 	EdgeKindControlledBy               EdgeKind = "controlled_by"
 	EdgeKindOwnsPod                    EdgeKind = "owns_pod"
 	EdgeKindScheduledOn                EdgeKind = "scheduled_on"

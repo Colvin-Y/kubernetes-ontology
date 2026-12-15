@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"fmt"
+	"slices"
 
 	collectk8s "github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s/resources"
@@ -35,14 +36,21 @@ func (r *ServiceReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name 
 	}
 
 	service, ok := findService(snapshot, namespace, name)
-	if change == collectk8s.ChangeTypeDelete || !ok {
-		deletedEdges, deletedNode := r.deleteService(namespace, name)
-		return ServiceApplyResult{Applied: deletedNode || deletedEdges > 0, Deleted: true, DeletedEdges: deletedEdges}, nil
+	var id model.CanonicalID
+	if ok && change != collectk8s.ChangeTypeDelete {
+		id = serviceID(r.cluster, service)
+	}
+	// A replacement may arrive without an intervening delete event.
+	deletedEdges, deletedNode, err := r.deleteServiceNodes(namespace, name, id)
+	if err != nil {
+		return ServiceApplyResult{}, err
+	}
+	if id == "" {
+		return ServiceApplyResult{Applied: deletedNode, Deleted: true, DeletedEdges: deletedEdges}, nil
 	}
 
-	serviceID := serviceID(r.cluster, service)
 	node := model.Node{
-		ID:         serviceID,
+		ID:         id,
 		Kind:       model.NodeKindService,
 		SourceKind: "Service",
 		Name:       service.Metadata.Name,
@@ -53,7 +61,11 @@ func (r *ServiceReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name 
 		return ServiceApplyResult{}, err
 	}
 
-	deletedEdges := r.deleteSelectorEdges(serviceID)
+	removed, err := r.deleteServiceEdges(id)
+	if err != nil {
+		return ServiceApplyResult{}, err
+	}
+	deletedEdges += removed
 	upsertedEdges := 0
 	for _, pod := range snapshot.Pods {
 		if pod.Metadata.Namespace != service.Metadata.Namespace {
@@ -62,8 +74,23 @@ func (r *ServiceReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name 
 		if !selector.LabelsMatch(service.Selector, pod.Metadata.Labels) {
 			continue
 		}
-		podID := model.NewCanonicalID(model.ResourceRef{Cluster: r.cluster, Group: "core", Kind: "Pod", Namespace: pod.Metadata.Namespace, Name: pod.Metadata.Name, UID: pod.Metadata.UID})
-		if err := r.kernel.UpsertEdge(selector.ServiceSelectsPod(serviceID, podID)); err != nil {
+		if err := r.kernel.UpsertEdge(selector.ServiceSelectsPod(id, podID(r.cluster, pod))); err != nil {
+			return ServiceApplyResult{}, err
+		}
+		upsertedEdges++
+	}
+	// An Ingress references its backend by name, so it need not change when
+	// the Service appears or gets a new UID.
+	for _, ingress := range snapshot.Ingresses {
+		meta := ingress.Metadata
+		if meta.Namespace != namespace || !slices.Contains(ingress.ServiceRefs, name) {
+			continue
+		}
+		ingressID := model.NewCanonicalID(model.ResourceRef{
+			Cluster: r.cluster, Group: "networking.k8s.io", Kind: "Ingress",
+			Namespace: meta.Namespace, Name: meta.Name, UID: meta.UID,
+		})
+		if err := r.kernel.UpsertEdge(model.NewEdge(ingressID, id, model.EdgeKindRoutesToService)); err != nil {
 			return ServiceApplyResult{}, err
 		}
 		upsertedEdges++
@@ -72,30 +99,36 @@ func (r *ServiceReconciler) Apply(snapshot collectk8s.Snapshot, namespace, name 
 	return ServiceApplyResult{Applied: true, UpsertedEdges: upsertedEdges, DeletedEdges: deletedEdges}, nil
 }
 
-func (r *ServiceReconciler) deleteService(namespace, name string) (int, bool) {
+func (r *ServiceReconciler) deleteServiceNodes(namespace, name string, keep model.CanonicalID) (int, bool, error) {
 	deletedEdges := 0
 	deletedNode := false
 	for _, node := range r.kernel.ListNodes() {
-		if node.Kind != model.NodeKindService || node.Namespace != namespace || node.Name != name {
+		if node.Kind != model.NodeKindService || node.Namespace != namespace || node.Name != name || node.ID == keep {
 			continue
 		}
-		deletedEdges += r.deleteSelectorEdges(node.ID)
-		_ = r.kernel.DeleteNode(node.ID)
+		deletedEdges += len(r.kernel.Neighbors(node.ID))
+		if err := r.kernel.DeleteNode(node.ID); err != nil {
+			return deletedEdges, deletedNode, err
+		}
 		deletedNode = true
 	}
-	return deletedEdges, deletedNode
+	return deletedEdges, deletedNode, nil
 }
 
-func (r *ServiceReconciler) deleteSelectorEdges(serviceID model.CanonicalID) int {
+func (r *ServiceReconciler) deleteServiceEdges(serviceID model.CanonicalID) (int, error) {
 	deleted := 0
-	for _, edge := range r.kernel.ListEdges() {
-		if edge.From != serviceID || edge.Kind != model.EdgeKindSelectsPod {
+	for _, edge := range r.kernel.Neighbors(serviceID) {
+		selectsPod := edge.From == serviceID && edge.Kind == model.EdgeKindSelectsPod
+		ingressRoute := edge.To == serviceID && edge.Kind == model.EdgeKindRoutesToService
+		if !selectsPod && !ingressRoute {
 			continue
 		}
-		_ = r.kernel.DeleteEdge(edge.Key())
+		if err := r.kernel.DeleteEdge(edge.Key()); err != nil {
+			return deleted, err
+		}
 		deleted++
 	}
-	return deleted
+	return deleted, nil
 }
 
 func findService(snapshot collectk8s.Snapshot, namespace, name string) (resources.Service, bool) {

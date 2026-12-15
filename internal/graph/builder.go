@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
@@ -69,7 +68,8 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	eventTargetKinds := make(map[string]model.CanonicalID)
 	eventTargetNames := make(map[string]model.CanonicalID)
 
-	for _, workload := range snapshot.Workloads {
+	workloads := snapshot.AllWorkloads()
+	for _, workload := range workloads {
 		w := model.NewWorkload(b.cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID, map[string]any{"apiVersion": workload.APIVersion, "replicas": workload.Replicas, "conditions": workload.Conditions})
 		workloadIDs[workload.Metadata.Namespace+"/"+workload.Metadata.Name] = w.ID
 		eventTargetKinds[workload.ControllerKind+"/"+workload.Metadata.UID] = w.ID
@@ -79,7 +79,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		helmResources = appendHelmResource(helmResources, w.ID, model.NodeKindWorkload, workload.ControllerKind, workload.Metadata)
 	}
 
-	ownerResolver := owner.NewChainResolver(b.cluster, snapshot.Workloads, snapshot.ReplicaSets)
+	ownerResolver := owner.NewChainResolver(b.cluster, workloads, nil)
 	for _, pod := range snapshot.Pods {
 		id := model.NewCanonicalID(model.ResourceRef{Cluster: b.cluster, Group: "core", Kind: "Pod", Namespace: pod.Metadata.Namespace, Name: pod.Metadata.Name, UID: pod.Metadata.UID})
 		podIDs[pod.Metadata.Namespace+"/"+pod.Metadata.Name] = id
@@ -293,10 +293,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 				edges = append(edges, explicit.PodUsesServiceAccount(podID, saID))
 			}
 		}
-		for _, target := range ownerResolver.ResolvePodWorkloads(pod) {
-			edges = append(edges, owner.PodManagedByWorkload(podID, target.ID))
-			edges = append(edges, owner.WorkloadOwnsPod(target.ID, podID))
-		}
+		edges = append(edges, ownerResolver.PodEdges(podID, pod)...)
 	}
 
 	for _, roleBinding := range snapshot.RoleBindings {
@@ -397,33 +394,15 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		}
 	}
 
-	for _, workload := range snapshot.Workloads {
+	for _, workload := range workloads {
 		workloadID := model.WorkloadID(b.cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
 		for _, target := range ownerResolver.ResolveWorkloadOwners(workload) {
-			if target.ID == workloadID {
-				continue
-			}
 			edges = append(edges, owner.WorkloadControlledBy(workloadID, target.ID))
 		}
 	}
 	edges = append(edges, infer.InferWorkloadControllerEdges(b.cluster, snapshot, b.controllerRules)...)
 
-	for _, pvc := range snapshot.PVCs {
-		if pvc.VolumeName != "" {
-			if pvID, ok := pvIDs[pvc.VolumeName]; ok {
-				edges = append(edges, explicit.PVCBoundToPV(pvcIDs[pvc.Metadata.Namespace+"/"+pvc.Metadata.Name], pvID))
-			}
-		}
-		if storageClassName := storageClassNameForPVC(pvc, snapshot.PVs); storageClassName != "" {
-			if storageClassID, ok := storageClassIDs[storageClassName]; ok {
-				resolver := "pvc-storageclass/v1"
-				if pvc.StorageClassName == "" {
-					resolver = "pvc-bound-pv-storageclass/v1"
-				}
-				edges = append(edges, explicit.ResourceUsesStorageClass(pvcIDs[pvc.Metadata.Namespace+"/"+pvc.Metadata.Name], storageClassID, resolver))
-			}
-		}
-	}
+	edges = append(edges, explicit.PVCStorageEdges(snapshot.PVCs, snapshot.PVs, pvcIDs, pvIDs, storageClassIDs)...)
 
 	for _, pv := range snapshot.PVs {
 		if pv.StorageClassName == "" {
@@ -475,7 +454,7 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 		if !ok {
 			continue
 		}
-		correlation := infer.CorrelatePVToCSIComponents(correlator, pvNode, csiAgentNodeNamesForPV(pv, snapshot), infraPods)
+		correlation := infer.CorrelatePVToCSIComponents(correlator, pvNode, infer.CSIAgentNodeNamesForPV(pv, snapshot), infraPods)
 		edges = append(edges, correlation.Edges...)
 		b.lastEvidence = append(b.lastEvidence, correlation.Evidence...)
 	}
@@ -516,21 +495,6 @@ func (b *Builder) Build(snapshot k8s.Snapshot) ([]model.Node, []model.Edge) {
 	return nodes, edges
 }
 
-func storageClassNameForPVC(pvc k8sresources.PVC, pvs []k8sresources.PV) string {
-	if pvc.StorageClassName != "" {
-		return pvc.StorageClassName
-	}
-	if pvc.VolumeName == "" {
-		return ""
-	}
-	for _, pv := range pvs {
-		if pv.Metadata.Name == pvc.VolumeName {
-			return pv.StorageClassName
-		}
-	}
-	return ""
-}
-
 func appendHelmResource(resources []helmLabeledResource, id model.CanonicalID, kind model.NodeKind, sourceKind string, metadata k8sresources.Metadata) []helmLabeledResource {
 	if len(metadata.Labels) == 0 && len(metadata.Annotations) == 0 {
 		return resources
@@ -547,44 +511,6 @@ func appendHelmResource(resources []helmLabeledResource, id model.CanonicalID, k
 		Labels:      metadata.Labels,
 		Annotations: metadata.Annotations,
 	})
-}
-
-func csiAgentNodeNamesForPV(pv k8sresources.PV, snapshot k8s.Snapshot) []string {
-	seen := make(map[string]struct{})
-	addNode := func(nodeName string) {
-		nodeName = strings.TrimSpace(nodeName)
-		if nodeName == "" {
-			return
-		}
-		seen[nodeName] = struct{}{}
-	}
-	addNode(pv.CSI["nodeAffinity"])
-	for _, pvc := range snapshot.PVCs {
-		if pvc.VolumeName != pv.Metadata.Name {
-			continue
-		}
-		for _, pod := range snapshot.Pods {
-			if pod.Metadata.Namespace != pvc.Metadata.Namespace || pod.NodeName == "" || !podReferencesPVC(pod, pvc.Metadata.Name) {
-				continue
-			}
-			addNode(pod.NodeName)
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for nodeName := range seen {
-		out = append(out, nodeName)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func podReferencesPVC(pod k8sresources.Pod, pvcName string) bool {
-	for _, ref := range pod.PVCRefs {
-		if ref == pvcName {
-			return true
-		}
-	}
-	return false
 }
 
 func roleBindingID(cluster string, roleBinding k8sresources.RoleBinding) model.CanonicalID {

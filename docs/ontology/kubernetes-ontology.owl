@@ -71,7 +71,7 @@
   </owl:Class>
   <owl:Class rdf:about="#Workload">
     <rdfs:label>Workload</rdfs:label>
-    <rdfs:comment>A normalized workload controller such as Deployment, StatefulSet, DaemonSet, Job, or configured custom workload.</rdfs:comment>
+    <rdfs:comment>A normalized workload controller such as Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, or configured custom workload.</rdfs:comment>
     <rdfs:subClassOf rdf:resource="#NamespacedResource"/>
     <ko:nodeKind>Workload</ko:nodeKind>
   </owl:Class>
@@ -242,33 +242,44 @@
   </owl:ObjectProperty>
   <owl:ObjectProperty rdf:about="#managed_by">
     <rdfs:label>managed_by</rdfs:label>
-    <rdfs:comment>Relates a Pod to each workload recovered from ownerReferences and owner-chain inference.</rdfs:comment>
+    <rdfs:comment>Relates a Pod to its direct controlling workload identified by ownerReferences.</rdfs:comment>
     <ko:edgeKind>managed_by</ko:edgeKind>
     <rdfs:domain rdf:resource="#Pod"/>
     <rdfs:range rdf:resource="#Workload"/>
     <owl:inverseOf rdf:resource="#owns_pod"/>
-    <ko:defaultSourceType>inference_rule</ko:defaultSourceType>
-    <ko:defaultState>inferred</ko:defaultState>
-    <ko:resolverHint>owner-chain/v1</ko:resolverHint>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <ko:defaultSourceType>owner_reference</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>controller-reference/v1</ko:resolverHint>
   </owl:ObjectProperty>
   <owl:ObjectProperty rdf:about="#controlled_by">
     <rdfs:label>controlled_by</rdfs:label>
-    <rdfs:comment>Relates a workload to an owning parent workload recovered from ownerReferences.</rdfs:comment>
+    <rdfs:comment>Relates a workload to its direct controlling workload identified by ownerReferences.</rdfs:comment>
     <ko:edgeKind>controlled_by</ko:edgeKind>
     <rdfs:domain rdf:resource="#Workload"/>
     <rdfs:range rdf:resource="#Workload"/>
     <ko:defaultSourceType>owner_reference</ko:defaultSourceType>
-    <ko:defaultState>inferred</ko:defaultState>
-    <ko:resolverHint>owner-chain/v1</ko:resolverHint>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>controller-reference/v1</ko:resolverHint>
   </owl:ObjectProperty>
   <owl:ObjectProperty rdf:about="#owns_pod">
     <rdfs:label>owns_pod</rdfs:label>
-    <rdfs:comment>Relates a workload to a Pod it owns through owner-chain recovery.</rdfs:comment>
+    <rdfs:comment>Relates a workload to a Pod it directly controls.</rdfs:comment>
     <ko:edgeKind>owns_pod</ko:edgeKind>
     <rdfs:domain rdf:resource="#Workload"/>
     <rdfs:range rdf:resource="#Pod"/>
     <owl:inverseOf rdf:resource="#managed_by"/>
     <ko:defaultSourceType>owner_reference</ko:defaultSourceType>
+    <ko:defaultState>asserted</ko:defaultState>
+    <ko:resolverHint>controller-reference/v1</ko:resolverHint>
+  </owl:ObjectProperty>
+  <owl:ObjectProperty rdf:about="#has_ancestor_deployment">
+    <rdfs:label>has_ancestor_deployment</rdfs:label>
+    <rdfs:comment>Relates a Pod to a Deployment reached through two or more direct controller references.</rdfs:comment>
+    <ko:edgeKind>has_ancestor_deployment</ko:edgeKind>
+    <rdfs:domain rdf:resource="#Pod"/>
+    <rdfs:range rdf:resource="#Workload"/>
+    <ko:defaultSourceType>inference_rule</ko:defaultSourceType>
     <ko:defaultState>inferred</ko:defaultState>
     <ko:resolverHint>owner-chain/v1</ko:resolverHint>
   </owl:ObjectProperty>
@@ -356,10 +367,12 @@
   </owl:ObjectProperty>
   <owl:ObjectProperty rdf:about="#bound_to_pv">
     <rdfs:label>bound_to_pv</rdfs:label>
-    <rdfs:comment>Relates a PersistentVolumeClaim to its bound PersistentVolume.</rdfs:comment>
+    <rdfs:comment>Relates a PersistentVolumeClaim to the PersistentVolume it names when both are Bound and the volume references the claim by namespace, name and UID.</rdfs:comment>
     <ko:edgeKind>bound_to_pv</ko:edgeKind>
     <rdfs:domain rdf:resource="#PVC"/>
     <rdfs:range rdf:resource="#PV"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#InverseFunctionalProperty"/>
     <ko:defaultSourceType>explicit_ref</ko:defaultSourceType>
     <ko:defaultState>asserted</ko:defaultState>
     <ko:resolverHint>pvc-pv-binding/v1</ko:resolverHint>

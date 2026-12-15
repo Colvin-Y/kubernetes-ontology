@@ -10,3 +10,13 @@ func TestLabelsMatch(t *testing.T) {
 		t.Fatal("expected selector mismatch")
 	}
 }
+
+func TestLabelsMatchRequiresPresentKeyForEmptyValue(t *testing.T) {
+	selector := map[string]string{"app": "frontend", "tier": ""}
+	if LabelsMatch(selector, map[string]string{"app": "frontend"}) {
+		t.Fatal("a missing tier must not match an empty tier")
+	}
+	if !LabelsMatch(selector, map[string]string{"app": "frontend", "tier": ""}) {
+		t.Fatal("an explicitly empty tier should match")
+	}
+}

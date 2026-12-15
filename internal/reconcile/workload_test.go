@@ -27,7 +27,7 @@ func TestWorkloadReconcilerMatchesFullRebuildOwnerEdges(t *testing.T) {
 	if result.DeletedNodes != 1 {
 		t.Fatalf("expected stale workload node to be deleted, got %d", result.DeletedNodes)
 	}
-	if result.UpsertedEdges != 2 {
+	if result.UpsertedEdges != 5 {
 		t.Fatalf("expected owner edges to be rebuilt, got %d", result.UpsertedEdges)
 	}
 
@@ -99,14 +99,16 @@ func TestWorkloadReconcilerRebuildsWorkloadOwnerEdges(t *testing.T) {
 			}},
 		}},
 	}
-	kernel := kernelFromSnapshot(t, "cluster-a", collectk8s.Snapshot{})
+	initial := snapshot
+	initial.Workloads = snapshot.Workloads[:1]
+	kernel := kernelFromSnapshot(t, "cluster-a", initial)
 
 	result, err := NewWorkloadReconciler("cluster-a", kernel).Apply(snapshot, "redis", "proxy-redis-cq01mg647b8wj86qz", collectk8s.ChangeTypeUpsert)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.UpsertedEdges != 5 {
-		t.Fatalf("expected pod direct/ancestor owner edges and workload owner edge, got %d", result.UpsertedEdges)
+	if result.UpsertedEdges != 3 {
+		t.Fatalf("expected the direct Pod pair and one workload controller edge, got %d", result.UpsertedEdges)
 	}
 	foundControlledBy := false
 	for _, edge := range kernel.ListEdges() {
@@ -206,7 +208,7 @@ func workloadSnapshot(workloadUID string, replicas int32, recursiveOwner bool) c
 func workloadOwnerEdgeKeys(edges []model.Edge) []string {
 	out := make([]string, 0)
 	for _, edge := range edges {
-		if edge.Kind == model.EdgeKindManagedBy || edge.Kind == model.EdgeKindOwnsPod || edge.Kind == model.EdgeKindControlledBy {
+		if edge.Kind == model.EdgeKindManagedBy || edge.Kind == model.EdgeKindOwnsPod || edge.Kind == model.EdgeKindControlledBy || edge.Kind == model.EdgeKindHasAncestorDeployment {
 			out = append(out, edge.Key())
 		}
 	}
@@ -224,4 +226,59 @@ func workloadNodeFingerprints(nodes []model.Node) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func TestControlChangesMatchFullRebuild(t *testing.T) {
+	const cluster = "cluster-a"
+	initial := workloadSnapshot("w1", 1, true)
+	for _, tc := range []struct {
+		name   string
+		change collectk8s.ChangeType
+		mutate func(*collectk8s.Snapshot)
+	}{
+		{"intermediate deleted", collectk8s.ChangeTypeDelete, func(s *collectk8s.Snapshot) { s.ReplicaSets = s.ReplicaSets[1:] }},
+		{"late delete after recreation", collectk8s.ChangeTypeDelete, func(s *collectk8s.Snapshot) {
+			s.ReplicaSets[0].Metadata.UID = "replacement"
+			s.ReplicaSets[1].OwnerReferences[0].UID = "replacement"
+		}},
+		{"same name different UID", collectk8s.ChangeTypeUpsert, func(s *collectk8s.Snapshot) { s.ReplicaSets[0].Metadata.UID = "replacement" }},
+		{"no longer controlling", collectk8s.ChangeTypeUpsert, func(s *collectk8s.Snapshot) { s.ReplicaSets[0].OwnerReferences[0].Controller = false }},
+		{"reparented", collectk8s.ChangeTypeUpsert, func(s *collectk8s.Snapshot) {
+			s.ReplicaSets[0].OwnerReferences[0].Name = "other"
+			s.ReplicaSets[0].OwnerReferences[0].UID = "other-uid"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := resources.Workload{ControllerKind: "Deployment", Metadata: resources.Metadata{Namespace: "default", Name: "other", UID: "other-uid"}}
+			before := initial
+			before.Workloads = append(before.Workloads, other)
+			kernel := kernelFromSnapshot(t, cluster, before)
+			next := workloadSnapshot("w1", 1, true)
+			next.Workloads = append(next.Workloads, other)
+			tc.mutate(&next)
+			if _, err := NewWorkloadReconciler(cluster, kernel).Apply(next, "default", "frontend-root", tc.change); err != nil {
+				t.Fatal(err)
+			}
+			full := kernelFromSnapshot(t, cluster, next)
+			if got, want := workloadOwnerEdgeKeys(kernel.ListEdges()), workloadOwnerEdgeKeys(full.ListEdges()); !reflect.DeepEqual(got, want) {
+				t.Fatalf("control edges: got %v; want %v", got, want)
+			}
+			if got, want := workloadNodeFingerprints(kernel.ListNodes()), workloadNodeFingerprints(full.ListNodes()); !reflect.DeepEqual(got, want) {
+				t.Fatalf("workloads: got %v; want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestPodControllerRemovedClearsAncestry(t *testing.T) {
+	snapshot := workloadSnapshot("w1", 1, true)
+	kernel := kernelFromSnapshot(t, "cluster-a", snapshot)
+	snapshot.Pods[0].OwnerReferences = nil
+	if _, err := NewPodReconciler("cluster-a", kernel).Apply(snapshot, "default", "frontend-0", collectk8s.ChangeTypeUpsert); err != nil {
+		t.Fatal(err)
+	}
+	full := kernelFromSnapshot(t, "cluster-a", snapshot)
+	if got, want := workloadOwnerEdgeKeys(kernel.ListEdges()), workloadOwnerEdgeKeys(full.ListEdges()); !reflect.DeepEqual(got, want) {
+		t.Fatalf("control edges: got %v; want %v", got, want)
+	}
 }

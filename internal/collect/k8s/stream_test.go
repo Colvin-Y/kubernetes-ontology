@@ -2,7 +2,9 @@ package k8s
 
 import (
 	"context"
+	"io"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -85,7 +87,7 @@ func TestInformerChangeEventClassification(t *testing.T) {
 			want:   ChangeEvent{Kind: "workload", Namespace: "default", Name: "frontend", Change: ChangeTypeUpsert},
 		},
 		{
-			name: "replicaset maps to owning workload",
+			name: "replicaset keeps its own identity",
 			obj: &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
 				Name:      "frontend-abc",
 				Namespace: "default",
@@ -96,7 +98,7 @@ func TestInformerChangeEventClassification(t *testing.T) {
 				}},
 			}},
 			change: ChangeTypeUpsert,
-			want:   ChangeEvent{Kind: "workload", Namespace: "default", Name: "frontend", Change: ChangeTypeUpsert},
+			want:   ChangeEvent{Kind: "workload", Namespace: "default", Name: "frontend-abc", Change: ChangeTypeUpsert},
 		},
 		{
 			name:   "job workload",
@@ -291,7 +293,37 @@ func TestPollingStreamDetectsPodLabelChange(t *testing.T) {
 	}
 }
 
-func TestPollingStreamMapsReplicaSetChangeToOwningWorkload(t *testing.T) {
+type finiteCollector struct {
+	sequenceCollector
+}
+
+func (c *finiteCollector) Collect(ctx context.Context) (Snapshot, error) {
+	if c.index == len(c.snapshots) {
+		return Snapshot{}, io.EOF
+	}
+	return c.sequenceCollector.Collect(ctx)
+}
+
+func TestPollingStreamDetectsPVClaimChange(t *testing.T) {
+	collector := &finiteCollector{}
+	for _, uid := range []string{"first", "replacement"} {
+		pv := resources.PV{
+			Metadata: resources.Metadata{Name: "pv-data", UID: "pv-uid"},
+			Status:   "Bound",
+			ClaimRef: resources.ClaimReference{Namespace: "default", Name: "data", UID: uid},
+		}
+		collector.snapshots = append(collector.snapshots, Snapshot{PVs: []resources.PV{pv}})
+	}
+	sink := &recordingSink{}
+	if err := NewPollingStream(collector, time.Millisecond).Run(context.Background(), sink); err != io.EOF {
+		t.Fatal(err)
+	}
+	if len(sink.events) != 1 || sink.events[0].Kind != "storage" || sink.events[0].Name != "pv-data" {
+		t.Fatalf("expected a storage update for the new claim UID, got %+v", sink.events)
+	}
+}
+
+func TestPollingStreamReportsReplicaSetChange(t *testing.T) {
 	workload := resources.Workload{Metadata: resources.Metadata{UID: "w1", Namespace: "default", Name: "frontend"}, ControllerKind: "Deployment"}
 	rsOwner := []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1", Controller: true}}
 	collector := &sequenceCollector{snapshots: []Snapshot{
@@ -319,8 +351,8 @@ func TestPollingStreamMapsReplicaSetChangeToOwningWorkload(t *testing.T) {
 	if sink.events[0].Kind != "workload" {
 		t.Fatalf("expected workload change event, got %q", sink.events[0].Kind)
 	}
-	if sink.events[0].Namespace != "default" || sink.events[0].Name != "frontend" {
-		t.Fatalf("expected owning workload default/frontend, got %q/%q", sink.events[0].Namespace, sink.events[0].Name)
+	if sink.events[0].Namespace != "default" || sink.events[0].Name != "frontend-rs" {
+		t.Fatalf("expected ReplicaSet default/frontend-rs, got %q/%q", sink.events[0].Namespace, sink.events[0].Name)
 	}
 }
 
@@ -356,5 +388,35 @@ func TestPollingStreamDetectsIdentitySecurityChange(t *testing.T) {
 	}
 	if sink.events[0].Namespace != "default" || sink.events[0].Name != "app-reader" {
 		t.Fatalf("expected rolebinding identity default/app-reader, got %q/%q", sink.events[0].Namespace, sink.events[0].Name)
+	}
+}
+
+func TestPollingStreamRebuildsForRollout(t *testing.T) {
+	old := resources.ReplicaSet{Metadata: resources.Metadata{Namespace: "default", Name: "web-old", UID: "old"}}
+	next := resources.ReplicaSet{Metadata: resources.Metadata{Namespace: "default", Name: "web-new", UID: "new"}}
+	pod := resources.Pod{
+		Metadata:        resources.Metadata{Namespace: "default", Name: "web-new-1", UID: "p"},
+		OwnerReferences: []resources.OwnerReference{{Kind: "ReplicaSet", Name: "web-new", UID: "new", Controller: true}},
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after Snapshot
+	}{
+		{"ReplicaSet replacement", Snapshot{ReplicaSets: []resources.ReplicaSet{old}}, Snapshot{ReplicaSets: []resources.ReplicaSet{next}}},
+		{"ReplicaSet and Pod added together", Snapshot{}, Snapshot{ReplicaSets: []resources.ReplicaSet{next}, Pods: []resources.Pod{pod}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			collector := &sequenceCollector{snapshots: []Snapshot{tc.before, tc.after}}
+			stream := NewPollingStream(collector, 0)
+			sink := &recordingSink{}
+			for range 2 {
+				if err := stream.tick(context.Background(), sink); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(sink.events) != 1 || sink.events[0].Kind != "poll" {
+				t.Fatalf("want full rebuild for coalesced changes, got %+v", sink.events)
+			}
+		})
 	}
 }

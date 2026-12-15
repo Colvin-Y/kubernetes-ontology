@@ -17,6 +17,8 @@ type RelationSpec struct {
 	Domain            string
 	Range             string
 	InverseOf         EdgeKind
+	Functional        bool // At most one target per source in one graph snapshot.
+	InverseFunctional bool // At most one source per target in one graph snapshot.
 	DefaultSourceType EdgeSourceType
 	DefaultState      EdgeState
 	ResolverHints     []string
@@ -78,30 +80,40 @@ var relationSpecs = []RelationSpec{
 	},
 	{
 		Kind:              EdgeKindManagedBy,
-		Comment:           "Relates a Pod to each workload recovered from ownerReferences and owner-chain inference.",
+		Comment:           "Relates a Pod to its direct controlling workload identified by ownerReferences.",
 		Domain:            string(NodeKindPod),
 		Range:             string(NodeKindWorkload),
 		InverseOf:         EdgeKindOwnsPod,
-		DefaultSourceType: EdgeSourceTypeInferenceRule,
-		DefaultState:      EdgeStateInferred,
-		ResolverHints:     []string{"owner-chain/v1"},
+		Functional:        true,
+		DefaultSourceType: EdgeSourceTypeOwnerReference,
+		DefaultState:      EdgeStateAsserted,
+		ResolverHints:     []string{"controller-reference/v1"},
 	},
 	{
 		Kind:              EdgeKindControlledBy,
-		Comment:           "Relates a workload to an owning parent workload recovered from ownerReferences.",
+		Comment:           "Relates a workload to its direct controlling workload identified by ownerReferences.",
 		Domain:            string(NodeKindWorkload),
 		Range:             string(NodeKindWorkload),
 		DefaultSourceType: EdgeSourceTypeOwnerReference,
-		DefaultState:      EdgeStateInferred,
-		ResolverHints:     []string{"owner-chain/v1"},
+		DefaultState:      EdgeStateAsserted,
+		ResolverHints:     []string{"controller-reference/v1"},
 	},
 	{
 		Kind:              EdgeKindOwnsPod,
-		Comment:           "Relates a workload to a Pod it owns through owner-chain recovery.",
+		Comment:           "Relates a workload to a Pod it directly controls.",
 		Domain:            string(NodeKindWorkload),
 		Range:             string(NodeKindPod),
 		InverseOf:         EdgeKindManagedBy,
 		DefaultSourceType: EdgeSourceTypeOwnerReference,
+		DefaultState:      EdgeStateAsserted,
+		ResolverHints:     []string{"controller-reference/v1"},
+	},
+	{
+		Kind:              EdgeKindHasAncestorDeployment,
+		Comment:           "Relates a Pod to a Deployment reached through two or more direct controller references.",
+		Domain:            string(NodeKindPod),
+		Range:             string(NodeKindWorkload),
+		DefaultSourceType: EdgeSourceTypeInferenceRule,
 		DefaultState:      EdgeStateInferred,
 		ResolverHints:     []string{"owner-chain/v1"},
 	},
@@ -181,9 +193,11 @@ var relationSpecs = []RelationSpec{
 	},
 	{
 		Kind:              EdgeKindBoundToPV,
-		Comment:           "Relates a PersistentVolumeClaim to its bound PersistentVolume.",
+		Comment:           "Relates a PersistentVolumeClaim to the PersistentVolume it names when both are Bound and the volume references the claim by namespace, name and UID.",
 		Domain:            string(NodeKindPVC),
 		Range:             string(NodeKindPV),
+		Functional:        true,
+		InverseFunctional: true,
 		DefaultSourceType: EdgeSourceTypeExplicitRef,
 		DefaultState:      EdgeStateAsserted,
 		ResolverHints:     []string{"pvc-pv-binding/v1"},
