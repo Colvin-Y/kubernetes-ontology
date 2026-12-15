@@ -449,6 +449,77 @@ func TestManagerApplyPodChangeUsesScopedMutation(t *testing.T) {
 	}
 }
 
+func TestManagerRolloutRemovesDeletedPod(t *testing.T) {
+	ctx := context.Background()
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "web-old", UID: "rs1"}}
+	old := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: "default", Name: "web-old-a", UID: "p1",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: boolPtr(true)}},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "web:v1"}, {Name: "sidecar", Image: "shared:v1"}}},
+	}
+	other := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "other", Name: old.Name, UID: "p2"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar", Image: "shared:v1"}}},
+	}
+	client := fake.NewSimpleClientset(rs, old, other)
+	collector := collectk8s.NewReadOnlyCollector(client, "cluster-a", "default", "other")
+	m := NewManager("cluster-a", collector)
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var oldID model.CanonicalID
+	for _, node := range m.kernel.ListNodes() {
+		if node.Kind == model.NodeKindPod && node.Namespace == old.Namespace {
+			oldID = node.ID
+		}
+	}
+	if oldID == "" || len(m.kernel.Neighbors(oldID)) == 0 {
+		t.Fatal("missing initial Pod or its edges")
+	}
+	if err := client.CoreV1().Pods(old.Namespace).Delete(ctx, old.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The ReplicaSet update can arrive before the Pod deletion notification.
+	if err := m.Apply(ctx, collectk8s.ChangeEvent{Kind: "workload", Namespace: rs.Namespace, Name: rs.Name, Change: collectk8s.ChangeTypeUpsert}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Snapshot().Pods) != 1 {
+		t.Fatal("collector still sees the deleted Pod")
+	}
+	if _, ok := m.kernel.GetNode(oldID); ok {
+		t.Fatalf("deleted Pod %s still in graph after %s", oldID, m.Status().LastStrategy)
+	}
+	if len(m.kernel.Neighbors(oldID)) != 0 {
+		t.Fatal("deleted Pod still has neighbors")
+	}
+
+	// The remaining Pod and its shared image should match a clean bootstrap.
+	fresh := NewManager("cluster-a", collector)
+	if err := fresh.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := m.Status(), fresh.Status(); got.FullRebuildCount != 1 || got.WorkloadNarrowCount != 1 || got.NodeCount != want.NodeCount || got.EdgeCount != want.EdgeCount {
+		t.Fatalf("unexpected status after incremental update: %+v, want %d nodes and %d edges", got, want.NodeCount, want.EdgeCount)
+	}
+	for _, node := range fresh.kernel.ListNodes() {
+		if _, ok := m.kernel.GetNode(node.ID); !ok {
+			t.Errorf("missing node %s", node.ID)
+		}
+	}
+	edges := make(map[string]bool)
+	for _, edge := range m.kernel.ListEdges() {
+		edges[edge.Key()] = true
+	}
+	for _, edge := range fresh.kernel.ListEdges() {
+		if !edges[edge.Key()] {
+			t.Errorf("missing edge %s", edge.Key())
+		}
+	}
+}
+
 func TestManagerApplyWorkloadChangeUsesScopedMutation(t *testing.T) {
 	client := fake.NewSimpleClientset(
 		&appsv1.Deployment{

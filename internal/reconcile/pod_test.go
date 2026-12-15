@@ -70,6 +70,30 @@ func TestPodReconcilerDeletesMissingPodAndPrunesImage(t *testing.T) {
 	}
 }
 
+func TestPodReconcilerLateDeleteKeepsReplacement(t *testing.T) {
+	initial := podSnapshot("frontend", "node-a", "registry.example.com/app:v1", "Running")
+	kernel := kernelFromSnapshot(t, "cluster-a", initial)
+	next := podSnapshot("frontend", "node-a", "registry.example.com/app:v2", "Running")
+	next.Pods[0].Metadata.UID = "new-uid"
+	r := NewPodReconciler("cluster-a", kernel)
+	for _, change := range []k8s.ChangeType{k8s.ChangeTypeUpsert, k8s.ChangeTypeDelete} {
+		if _, err := r.Apply(next, "default", "app-0", change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := kernel.GetNode(podID("cluster-a", initial.Pods[0])); ok {
+		t.Fatal("previous Pod still exists")
+	}
+	id := podID("cluster-a", next.Pods[0])
+	if _, ok := kernel.GetNode(id); !ok {
+		t.Fatal("late delete removed the replacement Pod")
+	}
+	full := kernelFromSnapshot(t, "cluster-a", next)
+	if got, want := podScopedEdgeKeys(kernel.ListEdges(), id.String()), podScopedEdgeKeys(full.ListEdges(), id.String()); !reflect.DeepEqual(got, want) {
+		t.Fatalf("replacement edges: got %v, want %v", got, want)
+	}
+}
+
 func podSnapshot(label, nodeName, image, phase string) k8s.Snapshot {
 	return k8s.Snapshot{
 		Workloads: []resources.Workload{{

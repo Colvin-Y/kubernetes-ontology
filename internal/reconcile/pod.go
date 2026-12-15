@@ -30,7 +30,7 @@ func NewPodReconciler(cluster string, kernel *graph.Kernel) *PodReconciler {
 	return &PodReconciler{cluster: cluster, kernel: kernel}
 }
 
-func (r *PodReconciler) Apply(snapshot k8s.Snapshot, namespace, name string, change k8s.ChangeType) (PodApplyResult, error) {
+func (r *PodReconciler) Apply(snapshot k8s.Snapshot, namespace, name string, _ k8s.ChangeType) (PodApplyResult, error) {
 	if r.kernel == nil {
 		return PodApplyResult{}, fmt.Errorf("pod reconciler requires kernel")
 	}
@@ -38,8 +38,10 @@ func (r *PodReconciler) Apply(snapshot k8s.Snapshot, namespace, name string, cha
 		return PodApplyResult{}, fmt.Errorf("pod reconcile requires namespace and name")
 	}
 
+	// A queued delete may refer to a previous Pod with the same name.
+	// The freshly collected snapshot identifies the current UID.
 	pod, ok := findPod(snapshot, namespace, name)
-	if change == k8s.ChangeTypeDelete || !ok {
+	if !ok {
 		deletedEdges, imageIDs := r.deletePods(namespace, name, "")
 		return PodApplyResult{Applied: deletedEdges > 0, Deleted: true, DeletedEdges: deletedEdges, DeletedImages: r.pruneImages(imageIDs)}, nil
 	}
@@ -59,6 +61,40 @@ func (r *PodReconciler) Apply(snapshot k8s.Snapshot, namespace, name string, cha
 		DeletedEdges:  deletedEdges,
 		DeletedImages: r.pruneImages(imageIDs),
 	}, nil
+}
+
+// PruneRemoved compares complete Pod lists from consecutive successful
+// collections. Delete by identity, never by name: a replacement can already
+// be present when a different resource triggers reconciliation.
+func (r *PodReconciler) PruneRemoved(previous, current []resources.Pod) error {
+	// Avoid formatting canonical IDs for every live Pod on every event.
+	type identity struct{ namespace, name, uid string }
+	live := make(map[identity]struct{}, len(current))
+	for i := range current {
+		m := current[i].Metadata
+		live[identity{m.Namespace, m.Name, m.UID}] = struct{}{}
+	}
+	var images []model.CanonicalID
+	for i := range previous {
+		m := previous[i].Metadata
+		if _, ok := live[identity{m.Namespace, m.Name, m.UID}]; ok {
+			continue
+		}
+		id := podID(r.cluster, previous[i])
+		if _, ok := r.kernel.GetNode(id); !ok {
+			continue
+		}
+		for _, edge := range r.kernel.Neighbors(id) {
+			if edge.Kind == model.EdgeKindUsesImage && edge.From == id {
+				images = append(images, edge.To)
+			}
+		}
+		if err := r.kernel.DeleteNode(id); err != nil {
+			return err
+		}
+	}
+	r.pruneImages(images)
+	return nil
 }
 
 func (r *PodReconciler) deletePods(namespace, name string, keep model.CanonicalID) (int, []model.CanonicalID) {

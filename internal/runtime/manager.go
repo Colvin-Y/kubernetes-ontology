@@ -135,23 +135,7 @@ func (m *Manager) applyServiceChange(ctx context.Context, event collectk8s.Chang
 		return err
 	}
 
-	now := time.Now().UTC()
-	m.snapshot = snapshot
-	m.facade.SetSnapshot(snapshot)
-	m.status.Phase = PhaseReady
-	m.status.Ready = true
-	m.status.NodeCount = len(m.kernel.ListNodes())
-	m.status.EdgeCount = len(m.kernel.ListEdges())
-	m.status.LastAppliedChangeKind = event.Kind
-	m.status.LastAppliedChangeNS = event.Namespace
-	m.status.LastAppliedChangeName = event.Name
-	m.status.LastAppliedChangeType = string(event.Change)
-	m.status.LastAppliedChangeAt = &now
-	m.status.LastStrategy = string(plan.Strategy)
-	m.status.LastError = ""
-	m.incrementStrategy(plan.Strategy)
-	m.facade.SetRuntimeStatus(m.runtimeStatusLocked())
-	return nil
+	return m.finishScopedChangeLocked(snapshot, event, plan)
 }
 
 func (m *Manager) applyEventChange(ctx context.Context, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
@@ -168,23 +152,7 @@ func (m *Manager) applyEventChange(ctx context.Context, event collectk8s.ChangeE
 		return err
 	}
 
-	now := time.Now().UTC()
-	m.snapshot = snapshot
-	m.facade.SetSnapshot(snapshot)
-	m.status.Phase = PhaseReady
-	m.status.Ready = true
-	m.status.NodeCount = len(m.kernel.ListNodes())
-	m.status.EdgeCount = len(m.kernel.ListEdges())
-	m.status.LastAppliedChangeKind = event.Kind
-	m.status.LastAppliedChangeNS = event.Namespace
-	m.status.LastAppliedChangeName = event.Name
-	m.status.LastAppliedChangeType = string(event.Change)
-	m.status.LastAppliedChangeAt = &now
-	m.status.LastStrategy = string(plan.Strategy)
-	m.status.LastError = ""
-	m.incrementStrategy(plan.Strategy)
-	m.facade.SetRuntimeStatus(m.runtimeStatusLocked())
-	return nil
+	return m.finishScopedChangeLocked(snapshot, event, plan)
 }
 
 func (m *Manager) applyStorageChange(ctx context.Context, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
@@ -201,23 +169,7 @@ func (m *Manager) applyStorageChange(ctx context.Context, event collectk8s.Chang
 		return err
 	}
 
-	now := time.Now().UTC()
-	m.snapshot = snapshot
-	m.facade.SetSnapshot(snapshot)
-	m.status.Phase = PhaseReady
-	m.status.Ready = true
-	m.status.NodeCount = len(m.kernel.ListNodes())
-	m.status.EdgeCount = len(m.kernel.ListEdges())
-	m.status.LastAppliedChangeKind = event.Kind
-	m.status.LastAppliedChangeNS = event.Namespace
-	m.status.LastAppliedChangeName = event.Name
-	m.status.LastAppliedChangeType = string(event.Change)
-	m.status.LastAppliedChangeAt = &now
-	m.status.LastStrategy = string(plan.Strategy)
-	m.status.LastError = ""
-	m.incrementStrategy(plan.Strategy)
-	m.facade.SetRuntimeStatus(m.runtimeStatusLocked())
-	return nil
+	return m.finishScopedChangeLocked(snapshot, event, plan)
 }
 
 func (m *Manager) applyIdentitySecurityChange(ctx context.Context, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
@@ -234,23 +186,7 @@ func (m *Manager) applyIdentitySecurityChange(ctx context.Context, event collect
 		return err
 	}
 
-	now := time.Now().UTC()
-	m.snapshot = snapshot
-	m.facade.SetSnapshot(snapshot)
-	m.status.Phase = PhaseReady
-	m.status.Ready = true
-	m.status.NodeCount = len(m.kernel.ListNodes())
-	m.status.EdgeCount = len(m.kernel.ListEdges())
-	m.status.LastAppliedChangeKind = event.Kind
-	m.status.LastAppliedChangeNS = event.Namespace
-	m.status.LastAppliedChangeName = event.Name
-	m.status.LastAppliedChangeType = string(event.Change)
-	m.status.LastAppliedChangeAt = &now
-	m.status.LastStrategy = string(plan.Strategy)
-	m.status.LastError = ""
-	m.incrementStrategy(plan.Strategy)
-	m.facade.SetRuntimeStatus(m.runtimeStatusLocked())
-	return nil
+	return m.finishScopedChangeLocked(snapshot, event, plan)
 }
 
 func (m *Manager) applyPodChange(ctx context.Context, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
@@ -270,23 +206,7 @@ func (m *Manager) applyPodChange(ctx context.Context, event collectk8s.ChangeEve
 		return err
 	}
 
-	now := time.Now().UTC()
-	m.snapshot = snapshot
-	m.facade.SetSnapshot(snapshot)
-	m.status.Phase = PhaseReady
-	m.status.Ready = true
-	m.status.NodeCount = len(m.kernel.ListNodes())
-	m.status.EdgeCount = len(m.kernel.ListEdges())
-	m.status.LastAppliedChangeKind = event.Kind
-	m.status.LastAppliedChangeNS = event.Namespace
-	m.status.LastAppliedChangeName = event.Name
-	m.status.LastAppliedChangeType = string(event.Change)
-	m.status.LastAppliedChangeAt = &now
-	m.status.LastStrategy = string(plan.Strategy)
-	m.status.LastError = ""
-	m.incrementStrategy(plan.Strategy)
-	m.facade.SetRuntimeStatus(m.runtimeStatusLocked())
-	return nil
+	return m.finishScopedChangeLocked(snapshot, event, plan)
 }
 
 func (m *Manager) applyWorkloadChange(ctx context.Context, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
@@ -303,6 +223,17 @@ func (m *Manager) applyWorkloadChange(ctx context.Context, event collectk8s.Chan
 		return err
 	}
 	if _, _, err := reconcile.NewWorkloadControllerRuleReconciler(m.cluster, m.kernel, m.workloadControllerRules).Apply(snapshot); err != nil {
+		return err
+	}
+
+	return m.finishScopedChangeLocked(snapshot, event, plan)
+}
+
+// Every scoped change collects a full snapshot. Publish it only after removing
+// Pods that disappeared, even if their own notifications are still queued.
+func (m *Manager) finishScopedChangeLocked(snapshot collectk8s.Snapshot, event collectk8s.ChangeEvent, plan reconcile.Plan) error {
+	pods := reconcile.NewPodReconciler(m.cluster, m.kernel)
+	if err := pods.PruneRemoved(m.snapshot.Pods, snapshot.Pods); err != nil {
 		return err
 	}
 
