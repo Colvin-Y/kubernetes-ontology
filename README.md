@@ -109,6 +109,17 @@ The graph can recover and correlate:
 - PV CSI metadata
 - Helm release and chart provenance from standard Helm labels and annotations
 
+### Persistent volume binding
+
+A PVC can request an occupied PV by name and remain `Pending`. The graph
+adds `bound_to_pv` only when both resources report `Bound`, the PVC names
+the PV in `spec.volumeName`, and the PV's `spec.claimRef` identifies that
+PVC by namespace, name and UID. This check also prevents a recreated claim
+from inheriting the previous claim's binding.
+
+The graph preserves a PVC's own storage class while it is pending. It uses
+the PV's storage class as a fallback only after confirming the binding.
+
 ### CSI Correlation
 
 CSI storage topology follows `PVC -> PV/StorageClass -> CSIDriver`. Component
@@ -594,9 +605,28 @@ Core layers:
 - `internal/service/diagnostic`: diagnostic subgraph query implementation
 - `tools/visualize`: local graph viewer
 
-Owner-chain recovery prefers controller owner references, resolves by UID first,
-falls back to namespace/kind/name, guards against cycles, and supports deeper
-chains beyond `Pod -> ReplicaSet -> Deployment`.
+### Direct control and Deployment ancestry
+
+The graph represents each native ReplicaSet as a `Workload` with
+`sourceKind=ReplicaSet`, even without a custom workload resource. For a Pod
+created by a Deployment through a ReplicaSet, the graph records these edges.
+
+```text
+Pod        --managed_by---------------> ReplicaSet   (asserted)
+ReplicaSet --owns_pod-----------------> Pod          (asserted)
+ReplicaSet --controlled_by------------> Deployment   (asserted)
+Pod        --has_ancestor_deployment--> Deployment   (inferred)
+```
+
+Each direct hop requires a single `ownerReferences` entry with
+`controller=true` and a matching UID, kind and name in the same namespace.
+A missing controller or a stale UID ends the traversal. Reusing a name
+does not transfer control. The resolver also stops at cycles.
+
+`managed_by` and its inverse `owns_pod` now describe only direct control.
+Clients looking for a Pod's indirect Deployment should query
+`has_ancestor_deployment` or follow the direct edges. A Pod controlled by a
+StatefulSet retains its direct link to that StatefulSet.
 
 ## Development
 

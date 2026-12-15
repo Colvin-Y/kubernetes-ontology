@@ -64,10 +64,11 @@ func InferWorkloadControllerEdges(cluster string, snapshot collectk8s.Snapshot, 
 	if len(rules) == 0 {
 		return nil
 	}
-	resolver := owner.NewChainResolver(cluster, snapshot.Workloads, snapshot.ReplicaSets)
+	workloads := snapshot.AllWorkloads()
+	resolver := owner.NewChainResolver(cluster, workloads, nil)
 	podIDs := workloadControllerPodIDs(cluster, snapshot.Pods)
 	out := make([]model.Edge, 0)
-	for _, workload := range snapshot.Workloads {
+	for _, workload := range workloads {
 		workloadID := model.WorkloadID(cluster, workload.Metadata.Namespace, workload.ControllerKind, workload.Metadata.Name, workload.Metadata.UID)
 		ownedNodes := workloadPodNodes(workloadID, snapshot.Pods, resolver)
 		for _, rule := range rules {
@@ -139,7 +140,7 @@ func workloadPodNodes(workloadID model.CanonicalID, pods []resources.Pod, resolv
 		if pod.NodeName == "" {
 			continue
 		}
-		for _, target := range resolver.ResolvePodWorkloads(pod) {
+		for _, target := range resolver.ResolvePodChain(pod) {
 			if target.ID == workloadID {
 				out[pod.NodeName] = true
 				break

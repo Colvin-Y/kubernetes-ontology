@@ -20,7 +20,7 @@ func TestBuilderBuild(t *testing.T) {
 		Pods: []resources.Pod{{
 			Metadata:        resources.Metadata{UID: "p1", Name: "frontend-abc123", Namespace: "default", Labels: map[string]string{"app": "frontend"}},
 			NodeName:        "node-a",
-			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1"}},
+			OwnerReferences: []resources.OwnerReference{{Kind: "Deployment", Name: "frontend", UID: "w1", Controller: true}},
 			ContainerImages: []string{"registry.example.com/frontend:v1@sha256:deadbeef"},
 			ConfigMapRefs:   []string{"frontend-config"},
 			Phase:           "Running",
@@ -204,8 +204,8 @@ func TestBuilderBuildsConfiguredWorkloadOwnerChain(t *testing.T) {
 	for _, edge := range edges {
 		kinds[edge.Kind]++
 	}
-	if kinds[model.EdgeKindManagedBy] != 2 {
-		t.Fatalf("expected pod to resolve to direct and ancestor workloads, got %d managed_by edges", kinds[model.EdgeKindManagedBy])
+	if kinds[model.EdgeKindManagedBy] != 1 {
+		t.Fatalf("expected only the immediate controller of the Pod, got %d managed_by edges", kinds[model.EdgeKindManagedBy])
 	}
 	if kinds[model.EdgeKindControlledBy] != 1 {
 		t.Fatalf("expected workload controlled_by owner edge, got %d", kinds[model.EdgeKindControlledBy])

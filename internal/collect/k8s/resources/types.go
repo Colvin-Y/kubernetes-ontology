@@ -114,11 +114,29 @@ type PVC struct {
 	Status           string
 }
 
+type ClaimReference struct {
+	Namespace string
+	Name      string
+	UID       string
+}
+
 type PV struct {
 	Metadata         Metadata
+	ClaimRef         ClaimReference
 	StorageClassName string
 	Status           string
 	CSI              map[string]string
+}
+
+// BoundTo requires a completed, reciprocal binding. A PVC can request
+// an occupied volume by name, and a PV can reserve a claim before binding.
+func (pv PV) BoundTo(pvc PVC) bool {
+	ref := pv.ClaimRef
+	return pvc.Status == string(corev1.ClaimBound) && pv.Status == string(corev1.VolumeBound) &&
+		pvc.VolumeName != "" && pvc.VolumeName == pv.Metadata.Name &&
+		ref.UID != "" && ref.UID == pvc.Metadata.UID &&
+		ref.Namespace != "" && ref.Namespace == pvc.Metadata.Namespace &&
+		ref.Name != "" && ref.Name == pvc.Metadata.Name
 }
 
 type StorageClass struct {
@@ -438,7 +456,12 @@ func NormalizePV(in corev1.PersistentVolume) PV {
 			}
 		}
 	}
+	var claim ClaimReference
+	if ref := in.Spec.ClaimRef; ref != nil {
+		claim = ClaimReference{Namespace: ref.Namespace, Name: ref.Name, UID: string(ref.UID)}
+	}
 	return PV{
+		ClaimRef:         claim,
 		Metadata:         Metadata{UID: string(in.UID), Name: in.Name, Labels: in.Labels, Annotations: in.Annotations},
 		StorageClassName: in.Spec.StorageClassName,
 		Status:           string(in.Status.Phase),

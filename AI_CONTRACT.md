@@ -175,7 +175,7 @@ Every edge is expected to provide:
 AI-Agent logic may rely on the following meaning:
 - `explicit_ref` = directly asserted from Kubernetes object fields
 - `selector_match` = recovered by selector/label matching
-- `owner_reference` = recovered from ownerReferences chain
+- `owner_reference` = direct controller reference verified by UID in the same namespace
 - `binding_resolution` = recovered via binding-style resolution
 - `inference_rule` = higher-level inferred relation
 - `observed` = runtime-observed or event-style evidence
@@ -213,9 +213,10 @@ Agents should:
 The following edge kinds are intended as stable phase-1 diagnostic semantics:
 
 ### Ownership / workload
-- `managed_by`
-- `owns_pod`
-- `controlled_by`
+- `managed_by` links a Pod to its direct controller only.
+- `owns_pod` is the inverse of `managed_by`.
+- `controlled_by` links a workload to its direct controller.
+- `has_ancestor_deployment` links a Pod to an indirect Deployment by inference.
 - `managed_by_controller`
 - `served_by_node_daemon`
 
@@ -228,7 +229,9 @@ The following edge kinds are intended as stable phase-1 diagnostic semantics:
 
 ### Storage
 - `mounts_pvc`
-- `bound_to_pv`
+- `bound_to_pv` requires both objects to be `Bound`, a PVC `spec.volumeName`
+  matching the PV name and a PV `spec.claimRef` matching the PVC namespace,
+  name and UID. A pending request or a reservation alone creates no edge.
 - `uses_storage_class`
 - `provisioned_by_csi_driver`
 - `implemented_by_csi_controller`
@@ -338,9 +341,10 @@ When multiple explanations conflict, prefer edges with:
 3. `state=inferred`
 
 ### Step 3: Use inferred relations as shortcuts, not sole truth
-For example:
-- `managed_by` is useful as a stable semantic shortcut
-- but the agent may still inspect the workload node and relevant events to validate context
+Use `has_ancestor_deployment` to find the indirect Deployment. Check the
+asserted path from the Pod via `managed_by` to the ReplicaSet and then via
+`controlled_by` to the Deployment. Each hop requires a unique controlling
+owner reference with a matching UID, kind, name and namespace.
 
 ### Step 4: Use explanation for narrative, not identity
 `explanation` is for:

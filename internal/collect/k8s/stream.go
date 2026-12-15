@@ -29,7 +29,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s/resources"
-	"github.com/Colvin-Y/kubernetes-ontology/internal/resolve/owner"
 )
 
 type Stream interface {
@@ -309,16 +308,10 @@ func changeEventForInformerObject(obj interface{}, change ChangeType) (ChangeEve
 	if kind == "" {
 		return ChangeEvent{}, false
 	}
-	name := accessor.GetName()
-	if _, ok := obj.(*appsv1.ReplicaSet); ok {
-		if ownerName := controllerOwnerName(accessor.GetOwnerReferences()); ownerName != "" {
-			name = ownerName
-		}
-	}
 	return ChangeEvent{
 		Kind:      kind,
 		Namespace: accessor.GetNamespace(),
-		Name:      name,
+		Name:      accessor.GetName(),
 		Change:    change,
 	}, true
 }
@@ -409,15 +402,6 @@ func normalizeInformerObject(obj interface{}) interface{} {
 	}
 }
 
-func controllerOwnerName(refs []metav1.OwnerReference) string {
-	for _, ref := range refs {
-		if ref.Controller != nil && *ref.Controller {
-			return ref.Name
-		}
-	}
-	return ""
-}
-
 func informerNamespaces(contextNamespaces []string) []string {
 	seen := make(map[string]struct{}, len(contextNamespaces))
 	out := make([]string, 0, len(contextNamespaces))
@@ -496,8 +480,11 @@ func (s *PollingStream) tick(ctx context.Context, sink ChangeSink) error {
 	if hash == s.lastHash {
 		return nil
 	}
-	kind := firstChangedKind(s.lastCategoryHashes, categories)
+	kind := changedKind(s.lastCategoryHashes, categories)
 	namespace, name := changedObjectRef(s.lastSnapshot, snapshot, kind)
+	if (kind == "workload" || kind == "pod") && namespace == "" {
+		kind = "poll"
+	}
 	if err := sink.Apply(ctx, ChangeEvent{Kind: kind, Namespace: namespace, Name: name, Change: ChangeTypeUpsert}); err != nil {
 		return err
 	}
@@ -557,13 +544,24 @@ func categoryHashMap(categories []categoryFingerprint) map[string]uint64 {
 	return out
 }
 
-func firstChangedKind(previous map[string]uint64, current []categoryFingerprint) string {
+// A poll emits a single event before advancing the whole snapshot. During a
+// rollout, a narrow event would lose the other changes to the control chain.
+func changedKind(previous map[string]uint64, current []categoryFingerprint) string {
+	kind := "poll"
+	changes := 0
 	for _, category := range current {
-		if previous[category.kind] != category.hash {
-			return category.kind
+		if previous[category.kind] == category.hash {
+			continue
+		}
+		changes++
+		if changes == 1 {
+			kind = category.kind
+		}
+		if changes > 1 && (kind == "workload" || kind == "pod" || category.kind == "workload" || category.kind == "pod") {
+			return "poll"
 		}
 	}
-	return "poll"
+	return kind
 }
 
 type refFingerprint struct {
@@ -575,9 +573,9 @@ type refFingerprint struct {
 func changedObjectRef(previous, current Snapshot, kind string) (string, string) {
 	switch strings.ToLower(kind) {
 	case "workload":
-		return firstChangedRef(workloadRefFingerprints(previous), workloadRefFingerprints(current))
+		return singleChangedRef(workloadRefFingerprints(previous), workloadRefFingerprints(current))
 	case "pod":
-		return firstChangedRef(podRefFingerprints(previous), podRefFingerprints(current))
+		return singleChangedRef(podRefFingerprints(previous), podRefFingerprints(current))
 	case "service":
 		return firstChangedRef(serviceRefFingerprints(previous), serviceRefFingerprints(current))
 	case "storage":
@@ -591,6 +589,27 @@ func changedObjectRef(previous, current Snapshot, kind string) (string, string) 
 	default:
 		return "", "poll"
 	}
+}
+
+func singleChangedRef(previous, current []refFingerprint) (string, string) {
+	remaining := refFingerprintMap(previous)
+	var changed refFingerprint
+	count := 0
+	for _, item := range current {
+		key := item.namespace + "/" + item.name
+		if before, ok := remaining[key]; !ok || before.fingerprint != item.fingerprint {
+			changed = item
+			count++
+		}
+		delete(remaining, key)
+	}
+	if count+len(remaining) != 1 {
+		return "", "poll"
+	}
+	for _, deleted := range remaining {
+		return deleted.namespace, deleted.name
+	}
+	return changed.namespace, changed.name
 }
 
 func firstChangedRef(previous, current []refFingerprint) (string, string) {
@@ -705,22 +724,9 @@ func identityFingerprintParts(snapshot Snapshot) []string {
 
 func workloadRefFingerprints(snapshot Snapshot) []refFingerprint {
 	byKey := make(map[string][]string, len(snapshot.Workloads))
-	for _, item := range snapshot.Workloads {
+	for _, item := range snapshot.AllWorkloads() {
 		key := item.Metadata.Namespace + "/" + item.Metadata.Name
 		byKey[key] = append(byKey[key], workloadFingerprint(item))
-	}
-	resolver := owner.NewChainResolver("stream", snapshot.Workloads, snapshot.ReplicaSets)
-	for _, item := range snapshot.ReplicaSets {
-		targets := resolver.ResolveOwnerReferences(item.Metadata.Namespace, item.OwnerReferences)
-		if len(targets) == 0 {
-			key := item.Metadata.Namespace + "/" + item.Metadata.Name
-			byKey[key] = append(byKey[key], replicaSetFingerprint(item))
-			continue
-		}
-		for _, target := range targets {
-			key := target.Namespace + "/" + target.Name
-			byKey[key] = append(byKey[key], replicaSetFingerprint(item))
-		}
 	}
 	out := make([]refFingerprint, 0, len(byKey))
 	for key, fingerprints := range byKey {
@@ -829,18 +835,6 @@ func workloadFingerprint(item resources.Workload) string {
 	)
 }
 
-func replicaSetFingerprint(item resources.ReplicaSet) string {
-	return fmt.Sprintf("replicaset/%s/%s/%s/%d/%s/%s/%s",
-		item.Metadata.Namespace,
-		item.Metadata.Name,
-		item.Metadata.UID,
-		item.Replicas,
-		stringMapFingerprint(item.Metadata.Labels),
-		stringMapFingerprint(item.Conditions),
-		ownerReferenceFingerprint(item.OwnerReferences),
-	)
-}
-
 func podFingerprint(item resources.Pod) string {
 	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s/%s",
 		item.Metadata.Namespace,
@@ -882,9 +876,12 @@ func pvcFingerprint(item resources.PVC) string {
 }
 
 func pvFingerprint(item resources.PV) string {
-	return fmt.Sprintf("pv/%s/%s/%s/%s/%s",
+	return fmt.Sprintf("pv/%s/%s/%s/%s/%s/%s/%s/%s",
 		item.Metadata.Name,
 		item.Metadata.UID,
+		item.ClaimRef.Namespace,
+		item.ClaimRef.Name,
+		item.ClaimRef.UID,
 		item.StorageClassName,
 		item.Status,
 		stringMapFingerprint(item.CSI),

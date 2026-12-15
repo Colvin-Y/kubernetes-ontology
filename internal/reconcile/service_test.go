@@ -39,6 +39,47 @@ func TestServiceReconcilerMatchesFullRebuildSelectorEdges(t *testing.T) {
 	}
 }
 
+func TestServiceReconcilerMatchesFullRebuildAcrossServiceRecreation(t *testing.T) {
+	snapshot := serviceSnapshot(map[string]string{"app": "frontend"})
+	frontend := snapshot.Services[0]
+	snapshot.Services = []resources.Service{
+		{Metadata: resources.Metadata{UID: "s2", Name: "backend", Namespace: "default"}},
+		{Metadata: resources.Metadata{UID: "s3", Name: "frontend", Namespace: "other"}},
+	}
+	snapshot.Ingresses = []resources.Ingress{
+		{Metadata: resources.Metadata{UID: "i1", Name: "web", Namespace: "default"}, ServiceRefs: []string{"frontend", "backend"}},
+		{Metadata: resources.Metadata{UID: "i2", Name: "web", Namespace: "other"}, ServiceRefs: []string{"frontend"}},
+	}
+	kernel := kernelFromSnapshot(t, "cluster-a", snapshot)
+	reconciler := NewServiceReconciler("cluster-a", kernel)
+
+	// The Ingress survives both a delete/create pair and a UID change
+	// delivered as a single upsert.
+	for _, uid := range []string{"s1", "", "s4", "s5"} {
+		snapshot.Services = snapshot.Services[:2]
+		change := collectk8s.ChangeTypeDelete
+		if uid != "" {
+			frontend.Metadata.UID = uid
+			snapshot.Services = append(snapshot.Services, frontend)
+			change = collectk8s.ChangeTypeUpsert
+		}
+		if _, err := reconciler.Apply(snapshot, "default", "frontend", change); err != nil {
+			t.Fatal(err)
+		}
+		full := kernelFromSnapshot(t, "cluster-a", snapshot)
+		for _, kind := range []model.EdgeKind{model.EdgeKindRoutesToService, model.EdgeKindSelectsPod} {
+			got := filteredEdgeKeys(kernel.ListEdges(), kind)
+			want := filteredEdgeKeys(full.ListEdges(), kind)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s after %s (UID %q): got %v, want %v", kind, change, uid, got, want)
+			}
+		}
+		if len(kernel.ListNodes()) != len(full.ListNodes()) {
+			t.Errorf("node count after %s (UID %q): got %d, want %d", change, uid, len(kernel.ListNodes()), len(full.ListNodes()))
+		}
+	}
+}
+
 func TestServiceReconcilerDeletesMissingService(t *testing.T) {
 	initial := serviceSnapshot(map[string]string{"app": "frontend"})
 	next := serviceSnapshot(map[string]string{"app": "frontend"})

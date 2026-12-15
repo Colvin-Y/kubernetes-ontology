@@ -25,15 +25,15 @@ func TestChainResolverResolvesRecursiveControllerOwners(t *testing.T) {
 		},
 	)
 
-	targets := resolver.ResolvePodWorkloads(resources.Pod{
+	pod := resources.Pod{
 		Metadata:        resources.Metadata{Name: "frontend-pod", Namespace: "default"},
 		OwnerReferences: []resources.OwnerReference{{Kind: "ReplicaSet", Name: "frontend-leaf", UID: "rs-leaf-uid", Controller: true}},
-	})
-	if len(targets) != 1 {
-		t.Fatalf("expected one workload target, got %#v", targets)
 	}
-	if targets[0].Kind != "Deployment" || targets[0].Name != "frontend" || targets[0].UID != "deploy-uid" {
-		t.Fatalf("unexpected workload target: %#v", targets[0])
+	if got := targetNames(resolver.ResolvePodWorkloads(pod)); !reflect.DeepEqual(got, []string{"ReplicaSet/frontend-leaf"}) {
+		t.Fatalf("direct controller: %v", got)
+	}
+	if got := targetNames(resolver.ResolvePodChain(pod)); !reflect.DeepEqual(got, []string{"ReplicaSet/frontend-leaf", "ReplicaSet/frontend-root", "Deployment/frontend"}) {
+		t.Fatalf("controller chain: %v", got)
 	}
 }
 
@@ -57,23 +57,44 @@ func TestChainResolverPrefersControllerOwnerReference(t *testing.T) {
 	}
 }
 
-func TestChainResolverFallsBackToAllOwnersWithoutControllerMarker(t *testing.T) {
-	resolver := NewChainResolver("cluster-a",
-		[]resources.Workload{
-			{Metadata: resources.Metadata{UID: "a-uid", Name: "a", Namespace: "default"}, ControllerKind: "Deployment"},
-			{Metadata: resources.Metadata{UID: "b-uid", Name: "b", Namespace: "default"}, ControllerKind: "Job"},
-		},
-		nil,
-	)
+func TestChainResolverRequiresOneMatchingController(t *testing.T) {
+	resolver := NewChainResolver("cluster-a", []resources.Workload{{
+		Metadata: resources.Metadata{UID: "w1", Name: "web", Namespace: "default"}, ControllerKind: "Deployment",
+	}}, nil)
+	ref := resources.OwnerReference{Kind: "Deployment", Name: "web", UID: "w1", Controller: true}
+	for _, tc := range []struct {
+		name      string
+		namespace string
+		owner     resources.OwnerReference
+	}{
+		{"wrong namespace", "elsewhere", ref},
+		{"stale UID", "default", resources.OwnerReference{Kind: "Deployment", Name: "web", UID: "old", Controller: true}},
+		{"missing UID", "default", resources.OwnerReference{Kind: "Deployment", Name: "web", Controller: true}},
+		{"ordinary owner", "default", resources.OwnerReference{Kind: "Deployment", Name: "web", UID: "w1"}},
+		{"wrong name", "default", resources.OwnerReference{Kind: "Deployment", Name: "other", UID: "w1", Controller: true}},
+		{"wrong kind", "default", resources.OwnerReference{Kind: "ReplicaSet", Name: "web", UID: "w1", Controller: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if targets := resolver.ResolveOwnerReferences(tc.namespace, []resources.OwnerReference{tc.owner}); len(targets) != 0 {
+				t.Fatalf("unexpected controller: %+v", targets)
+			}
+		})
+	}
+	if got := resolver.ResolveOwnerReferences("default", []resources.OwnerReference{ref, ref}); len(got) != 0 {
+		t.Fatalf("multiple controlling references: %v", got)
+	}
+}
 
-	targets := resolver.ResolveOwnerReferences("default", []resources.OwnerReference{
-		{Kind: "Job", Name: "b", UID: "b-uid"},
-		{Kind: "Deployment", Name: "a", UID: "a-uid"},
+func TestPodControllerChainStopsAtCycle(t *testing.T) {
+	first := resources.OwnerReference{Kind: "ReplicaSet", Name: "first", UID: "r1", Controller: true}
+	second := resources.OwnerReference{Kind: "ReplicaSet", Name: "second", UID: "r2", Controller: true}
+	r := NewChainResolver("test", nil, []resources.ReplicaSet{
+		{Metadata: resources.Metadata{Namespace: "default", Name: "first", UID: "r1"}, OwnerReferences: []resources.OwnerReference{second}},
+		{Metadata: resources.Metadata{Namespace: "default", Name: "second", UID: "r2"}, OwnerReferences: []resources.OwnerReference{first}},
 	})
-	got := targetNames(targets)
-	want := []string{"Deployment/a", "Job/b"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("unexpected targets: got %#v want %#v", got, want)
+	pod := resources.Pod{Metadata: resources.Metadata{Namespace: "default"}, OwnerReferences: []resources.OwnerReference{first}}
+	if got := targetNames(r.ResolvePodChain(pod)); !reflect.DeepEqual(got, []string{"ReplicaSet/first", "ReplicaSet/second"}) {
+		t.Fatalf("unexpected cyclic chain: %v", got)
 	}
 }
 

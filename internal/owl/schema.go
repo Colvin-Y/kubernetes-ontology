@@ -10,6 +10,7 @@ import (
 
 const (
 	OntologyIRI = "https://kubernetes-ontology.local/ontology"
+	owlIRI      = "http://www.w3.org/2002/07/owl#"
 	xsdIRI      = "http://www.w3.org/2001/XMLSchema#"
 )
 
@@ -50,7 +51,7 @@ func WriteStaticOntology(w io.Writer) error {
 	writer.line(`    xmlns="` + OntologyIRI + `#"`)
 	writer.line(`    xml:base="` + OntologyIRI + `"`)
 	writer.line(`    xmlns:ko="` + OntologyIRI + `#"`)
-	writer.line(`    xmlns:owl="http://www.w3.org/2002/07/owl#"`)
+	writer.line(`    xmlns:owl="` + owlIRI + `"`)
 	writer.line(`    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"`)
 	writer.line(`    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"`)
 	writer.line(`    xmlns:xsd="` + xsdIRI + `">`)
@@ -93,6 +94,12 @@ func WriteStaticOntology(w io.Writer) error {
 		}
 		if property.InverseOf != "" {
 			writer.line(`    <owl:inverseOf rdf:resource="` + localRef(string(property.InverseOf)) + `"/>`)
+		}
+		if property.Functional {
+			writer.line(`    <rdf:type rdf:resource="` + owlIRI + `FunctionalProperty"/>`)
+		}
+		if property.InverseFunctional {
+			writer.line(`    <rdf:type rdf:resource="` + owlIRI + `InverseFunctionalProperty"/>`)
 		}
 		if property.DefaultSourceType != "" {
 			writer.textElement(4, "ko:defaultSourceType", string(property.DefaultSourceType))
@@ -193,7 +200,7 @@ var classSpecs = []ClassSpec{
 	{ID: "RelationAssertion", Comment: "A reified edge assertion used when runtime materialization needs edge provenance.", Parents: []string{"Entity"}},
 	{ID: string(model.NodeKindCluster), Comment: "A Kubernetes cluster identity used by canonical IDs and graph context.", Parents: []string{"ClusterScopedResource"}, NodeKind: true},
 	{ID: string(model.NodeKindNamespace), Comment: "A Kubernetes namespace.", Parents: []string{"ClusterScopedResource"}, NodeKind: true},
-	{ID: string(model.NodeKindWorkload), Comment: "A normalized workload controller such as Deployment, StatefulSet, DaemonSet, Job, or configured custom workload.", Parents: []string{"NamespacedResource"}, NodeKind: true},
+	{ID: string(model.NodeKindWorkload), Comment: "A normalized workload controller such as Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, or configured custom workload.", Parents: []string{"NamespacedResource"}, NodeKind: true},
 	{ID: string(model.NodeKindPod), Comment: "A Kubernetes Pod. Current graph logic attaches scheduling, owner, runtime image, service account, config, secret, PVC, and controller evidence to Pods.", Parents: []string{"NamespacedResource"}, NodeKind: true},
 	{ID: string(model.NodeKindContainer), Comment: "A container within a Pod. The current builder keeps image use on Pod-level edges but reserves this class for container-level expansion.", Parents: []string{"Entity"}, NodeKind: true},
 	{ID: string(model.NodeKindNode), Comment: "A Kubernetes Node.", Parents: []string{"ClusterScopedResource"}, NodeKind: true},

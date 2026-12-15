@@ -42,12 +42,14 @@ func bootstrapRuntime(ctx context.Context, cluster string, collector collectk8s.
 		}
 	}
 
+	// Count stored nodes and edges because a rebuild can emit the same
+	// image or reference more than once.
 	return bootstrapResult{
 		Snapshot:  snapshot,
 		Builder:   reconciler.Builder(),
 		Kernel:    kernel,
 		Facade:    newDiagnosticFacade(cluster, snapshot, reconciler.Builder(), kernel),
-		NodeCount: len(rebuild.Nodes),
-		EdgeCount: len(rebuild.Edges),
+		NodeCount: len(kernel.ListNodes()),
+		EdgeCount: len(kernel.ListEdges()),
 	}, nil
 }

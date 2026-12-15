@@ -5,6 +5,9 @@ import (
 	"sort"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	collectk8s "github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/collect/k8s/resources"
 	"github.com/Colvin-Y/kubernetes-ontology/internal/model"
@@ -39,6 +42,86 @@ func TestStorageReconcilerMatchesFullRebuildStorageEdges(t *testing.T) {
 	wantNodes := storageNodeFingerprints(full.ListNodes())
 	if !reflect.DeepEqual(gotNodes, wantNodes) {
 		t.Fatalf("storage nodes mismatch\ngot  %#v\nwant %#v", gotNodes, wantNodes)
+	}
+}
+
+func TestPVCBindingRequiresReciprocalIdentity(t *testing.T) {
+	const cluster = "cluster-a"
+	kernel := kernelFromSnapshot(t, cluster, collectk8s.Snapshot{})
+	reconciler := NewStorageReconciler(cluster, kernel)
+
+	// Reuse the same graph so a stale binding surviving an update fails too.
+	for _, tc := range []struct {
+		name   string
+		change func(*corev1.PersistentVolumeClaim, *corev1.PersistentVolume)
+		bound  bool
+	}{
+		{"confirmed", nil, true},
+		{"pending request for an occupied PV", func(c *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) {
+			c.Status.Phase = corev1.ClaimPending
+			v.Spec.ClaimRef.Name = "other"
+			v.Spec.ClaimRef.UID = "other-uid"
+		}, false},
+		{"pending with matching reservation", func(c *corev1.PersistentVolumeClaim, _ *corev1.PersistentVolume) {
+			c.Status.Phase = corev1.ClaimPending
+		}, false},
+		{"released PV", func(_ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) {
+			v.Status.Phase = corev1.VolumeReleased
+		}, false},
+		{"different volume", func(c *corev1.PersistentVolumeClaim, _ *corev1.PersistentVolume) {
+			c.Spec.VolumeName = "another-volume"
+		}, false},
+		{"missing claimRef", func(_ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) { v.Spec.ClaimRef = nil }, false},
+		{"missing UID", func(_ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) { v.Spec.ClaimRef.UID = "" }, false},
+		{"different namespace", func(_ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) { v.Spec.ClaimRef.Namespace = "other" }, false},
+		{"different name", func(_ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) { v.Spec.ClaimRef.Name = "other" }, false},
+		{"restored", nil, true},
+		{"recreated claim with same name", func(c *corev1.PersistentVolumeClaim, _ *corev1.PersistentVolume) { c.UID = "new-uid" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := corev1.PersistentVolumeClaim{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "data", UID: "pvc-uid"},
+				Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "pv-data"},
+				Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
+			}
+			volume := corev1.PersistentVolume{
+				ObjectMeta: metav1.ObjectMeta{Name: "pv-data", UID: "pv-uid"},
+				Spec: corev1.PersistentVolumeSpec{
+					ClaimRef:         &corev1.ObjectReference{Kind: "PersistentVolumeClaim", Namespace: "default", Name: "data", UID: "pvc-uid"},
+					StorageClassName: "fast",
+				},
+				Status: corev1.PersistentVolumeStatus{Phase: corev1.VolumeBound},
+			}
+			if tc.change != nil {
+				tc.change(&claim, &volume)
+			}
+			snapshot := collectk8s.Snapshot{
+				PVCs:           []resources.PVC{resources.NormalizePVC(claim)},
+				PVs:            []resources.PV{resources.NormalizePV(volume)},
+				StorageClasses: []resources.StorageClass{{Metadata: resources.Metadata{Name: "fast", UID: "sc"}}},
+			}
+			if _, err := reconciler.Apply(snapshot); err != nil {
+				t.Fatal(err)
+			}
+			full := kernelFromSnapshot(t, cluster, snapshot)
+			claimID := model.NewCanonicalID(model.ResourceRef{
+				Cluster: cluster, Group: "core", Kind: "PVC", Namespace: claim.Namespace, Name: claim.Name, UID: string(claim.UID),
+			})
+			for path, edges := range map[string][]model.Edge{"full": full.ListEdges(), "incremental": kernel.ListEdges()} {
+				var bound, inherited bool
+				for _, e := range edges {
+					if e.Kind == model.EdgeKindBoundToPV {
+						bound = true
+					}
+					if e.Kind == model.EdgeKindUsesStorageClass && e.From == claimID {
+						inherited = true
+					}
+				}
+				if bound != tc.bound || inherited != tc.bound {
+					t.Errorf("%s: bound_to_pv=%t, storage class inherited from PV=%t, want both %t", path, bound, inherited, tc.bound)
+				}
+			}
+		})
 	}
 }
 
@@ -121,6 +204,7 @@ func storageSnapshot(volumeName, status string) collectk8s.Snapshot {
 		}},
 		PVs: []resources.PV{{
 			Metadata:         resources.Metadata{UID: "pv-uid", Name: "pv-data"},
+			ClaimRef:         resources.ClaimReference{Namespace: "default", Name: "data", UID: "pvc-uid"},
 			StorageClassName: "open-local",
 			Status:           status,
 			CSI:              map[string]string{"driver": "local.csi.aliyun.com", "handle": "vol-123", "nodeAffinity": "node-a"},

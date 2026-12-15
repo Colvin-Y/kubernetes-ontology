@@ -287,7 +287,7 @@ func (f *Facade) FindEntryID(entryKind, namespace, name string) (string, error) 
 			}
 		}
 	case api.NodeKindWorkload:
-		for _, workload := range f.snapshot.Workloads {
+		for _, workload := range f.snapshot.AllWorkloads() {
 			if workload.Metadata.Namespace == namespace && workload.Metadata.Name == name {
 				return model.WorkloadID(f.cluster, namespace, workload.ControllerKind, name, workload.Metadata.UID).String(), nil
 			}
